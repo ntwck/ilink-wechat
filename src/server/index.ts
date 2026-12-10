@@ -435,7 +435,9 @@ async function runStart(): Promise<void> {
       log: (msg) => print(`[${runner.accountId}] ${msg}`),
       errLog: (msg) => printError(`[${runner.accountId}] ${msg}`),
     }).catch((err) => {
-      printError(`[${runner.accountId}] Monitor crashed: ${String(err)}`);
+      if (!ac.signal.aborted) {
+        printError(`[${runner.accountId}] Monitor crashed: ${String(err)}`);
+      }
     });
   });
 
