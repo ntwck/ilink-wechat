@@ -41,6 +41,7 @@ import {
 } from "./prepare-inbound.js";
 import type { PreparedInboundMessage } from "./prepare-inbound.js";
 import { handleSlashCommand } from "./slash-commands.js";
+import { dispatchToExternalProvider } from "./external-provider-dispatch.js";
 
 const MEDIA_OUTBOUND_TEMP_DIR = path.join(
   resolvePreferredOpenClawTmpDir(),
@@ -62,6 +63,12 @@ export type ProcessMessageDeps = {
   beforeExecute?: () => void;
   /** Settle one failed source without ending its healthy merged neighbors. */
   onPreparationFailure?: (message: WeixinMessage, error: unknown) => void;
+  /**
+   * Fork extension. When set, the prepared message goes to an external REST/WS
+   * provider instead of the OpenClaw agent pipeline, and the function returns
+   * before any gateway-only runtime call. Supplied by the standalone server.
+   */
+  replyProvider?: import("../providers/types.js").ReplyProvider;
   log: (msg: string) => void;
   errLog: (m: string) => void;
 };
@@ -259,6 +266,50 @@ export async function processOneMessage(
         );
       }
     }
+
+    // ── Fork seam (standalone server only) ───────────────────────────────────
+    // An external reply provider replaces the entire OpenClaw agent pipeline.
+    // Upstream continues into routing/session/reply below, none of which exist
+    // without a gateway, so return here and never touch them.
+    if (deps.replyProvider) {
+      await dispatchToExternalProvider(full, ctx, {
+        accountId: deps.accountId,
+        baseUrl: deps.baseUrl,
+        cdnBaseUrl: deps.cdnBaseUrl,
+        token: deps.token,
+        typingTicket: deps.typingTicket,
+        log: deps.log,
+        errLog: deps.errLog,
+        replyProvider: deps.replyProvider,
+      });
+      if (debug && contextToken) {
+        const dispatchDoneAt = Date.now();
+        const eventTs = full.create_time_ms ?? 0;
+        debugTrace.push(
+          "── 耗时 ──",
+          `├ 平台→插件: ${eventTs > 0 ? `${receivedAt - eventTs}ms` : "N/A"}`,
+          `├ 媒体下载: ${mediaDownloadMs}ms`,
+          `├ 总耗时: ${eventTs > 0 ? `${dispatchDoneAt - eventTs}ms` : `${dispatchDoneAt - receivedAt}ms`}`,
+          `└ provider: ${deps.replyProvider.type}`,
+        );
+        try {
+          await sendMessageWeixin({
+            to: senderId,
+            text: `⏱ Debug 全链路\n${debugTrace.join("\n")}`,
+            opts: {
+              baseUrl: deps.baseUrl,
+              token: deps.token,
+              contextToken,
+              accountId: deps.accountId,
+            },
+          });
+        } catch (debugErr) {
+          logger.error(`debug-timing: send FAILED err=${String(debugErr)}`);
+        }
+      }
+      return;
+    }
+    // ── End fork seam ────────────────────────────────────────────────────────
 
     const route = deps.channelRuntime.routing.resolveAgentRoute({
       cfg: deps.config,
