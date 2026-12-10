@@ -6,6 +6,13 @@
 
 ## [未发布]
 
+### 文档
+
+- **README 按实际代码重写**：删掉从未成立的说法 —— `openclaw start`（没有这个命令）、CQ 码媒体（本插件从不生成 CQ 码，`[CQ:reply]` 是傻妞适配器拼的）、同步模式返回 `mediaUrls`（只有异步回调接受数组）、调试轨迹里的 `itemTypes=[TEXT]`（实际打印数字枚举）。补充了 `quoted` 请求字段、`[FB-n]` 兜底标签表、`/echo`、`CLAWDBOT_STATE_DIR` / `OPENCLAW_OAUTH_DIR`，以及 `mode: "async"` 只在独立服务器模式可用（网关插件不监听 `callbackPort`）。
+- **修掉 `README.zh_CN.md` 的 404 链接**：`docs/*.md` 从未进入本 fork，改为指向上游 GitHub 上的同名文件，并补上本仓库自己的 README 入口。
+- **`README.wx.md` / `README.wx.zh_CN.md` 标记为归档快照**：它们是仓库里唯一一份后端协议说明，但兼容表（2.0.x / `latest`）从 2.4.x 起就已经不对。
+- **新增 `docs/upstream-3.0-migration.md`**：上游 3.0.0-beta 改了什么、为什么不能直接合并进独立模式、当前值得回移的部分（`confirmed_but_need_verifycode` PIN 状态）。文档同时说明独立模式会保留：3.0 在路由之前用到的 `channelRuntime` 成员里，只有 `commands` 和 `media` 与外部 Provider 路径有关，且都可替换 —— 将来同步只需要一个约 30 行的 runtime stub 加一个路由前的 fork 出口，不是重写独立模式。
+
 ### Fork 同步说明（独立服务器版）
 
 - 以官方 npm `@tencent-weixin/openclaw-weixin@2.4.10` 为基线同步全部补丁与新功能：Node 24 `fetch failed` 修复、`iLink-App-Id` 请求头修复、`binded_redirect`/配对码登录、`notifyStart`/`notifyStop` 在线状态通知、引用消息 SQLite 还原、工具调用进度消息、外发 hook（`message_sending`/`message_sent`）、`classifyFetchError` 网络错误分类等。

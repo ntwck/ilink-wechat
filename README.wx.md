@@ -2,6 +2,11 @@
 
 [简体中文](./README.wx.zh_CN.md)
 
+> **Archived snapshot.** This file is the upstream README as of 2.1.x, kept because it carries
+> the only copy of the backend protocol reference in this repository. The compatibility table
+> and install steps are outdated; see [README.md](./README.md) for current usage and
+> [VERSIONING.md](./VERSIONING.md) for the version contract.
+
 OpenClaw's WeChat channel plugin, supporting login authorization via QR code scanning.
 
 ## Compatibility

@@ -6,6 +6,13 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Documentation
+
+- **README rewritten against the actual code.** Removed claims that were never true: `openclaw start` (no such command), CQ-code media (this plugin never emits CQ codes — the `[CQ:reply]` tag is built by the SillyGirl adapter, not here), `mediaUrls` in sync-mode replies (only async callbacks accept an array), and `itemTypes=[TEXT]` in the debug trace (it prints numeric enum values). Added the `quoted` request field, the `[FB-n]` fallback tag table, `/echo`, `CLAWDBOT_STATE_DIR` / `OPENCLAW_OAUTH_DIR`, and the fact that `mode: "async"` needs the standalone server — the gateway plugin never listens on `callbackPort`.
+- **`README.zh_CN.md` links no longer 404.** `docs/*.md` was never carried into this fork; those links now point at the upstream files on GitHub, and the fork's own README is linked for standalone mode.
+- **`README.wx.md` / `README.wx.zh_CN.md` marked as archived snapshots.** They carry the only backend protocol reference in the repo, but their compatibility table (2.0.x / `latest`) has been wrong since 2.4.x.
+- **`docs/upstream-3.0-migration.md` added**: what upstream 3.0.0-beta changed, why it cannot be merged into standalone mode as-is, and what is worth backporting now (the `confirmed_but_need_verifycode` PIN status). It also records that standalone mode stays: only two of the `channelRuntime` members 3.0 uses before routing (`commands`, `media`) are relevant to the external-provider path, and both are replaceable — so a future sync needs a ~30-line runtime stub plus a fork exit before the routing call, not a rewrite of the standalone path.
+
 ### Fork sync notes (standalone server edition)
 
 - **Versioning contract added** (`VERSIONING.md`): versions are `<upstream-version>-fork.<n>`, the counter resets to `1` on each upstream sync, and fork-only changes increment it. `package.json`, `openclaw.plugin.json`, and `ilink-wechat.json` now all report `2.4.10-fork.1`.

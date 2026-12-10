@@ -2,13 +2,18 @@
 
 微信消息转发服务，将微信消息接入 OpenClaw 或外部 AI 服务。
 
+基线是 `@tencent-weixin/openclaw-weixin@2.4.10`，版本规则见 [VERSIONING.md](./VERSIONING.md)。
+上游 3.0（beta）的差异、以及为什么不能直接合并进独立模式，见
+[docs/upstream-3.0-migration.md](./docs/upstream-3.0-migration.md)。
+
 ## 功能特性
 
 - 🔄 支持 REST (HTTP) 和 WebSocket 两种外部服务连接模式
-- 📷 支持图片、视频、文件、语音等多媒体消息
-- 📤 支持单图/多图/多文件发送
+- 📷 支持图片、视频、文件、语音等多媒体消息的接收与发送
+- 📤 异步回调模式支持单图/多图/多文件发送；同步模式一次请求只回一条
+- 💬 转发引用消息：请求体携带结构化的 `quoted` 字段（消息 ID、原文、局部引用、媒体）
 - ⚡ 支持同步和异步回调模式
-- 🔐 支持多种认证方式（Header / Query / 消息体）
+- 🔐 支持多种认证方式（REST Header / WebSocket Query、消息体）
 - 📊 支持调试模式查看全链路耗时
 
 ---
@@ -18,6 +23,8 @@
 ### 安装
 
 要求 Node.js ≥ 22.13.0（引用消息缓存使用内置 `node:sqlite`）。
+
+> Node 版本还有一个更严的约束来自 OpenClaw 宿主：它拒绝内嵌 SQLite 存在 WAL-reset 缺陷的 Node 版本。Node 24.13.0 内嵌 SQLite 3.50.4，导入插件时直接报错退出。实际部署请使用 Node 22.22.3+、24.15.0+ 或 25.9.0+，或使用内嵌安全 SQLite 版本的系统 Node。
 
 ```bash
 npm install
@@ -34,23 +41,50 @@ openclaw channels login --channel openclaw-weixin
 ### 启动
 
 ```bash
-openclaw start
+openclaw gateway restart          # 重启网关，让插件加载新登录的账号
+openclaw channels status          # 确认账号在线
 ```
 
 ### 独立服务器模式
 
-不依赖 OpenClaw 网关时，使用仓库内置的独立进程：
+不依赖 OpenClaw 网关时，使用仓库内置的独立进程。它仍然把 `openclaw` 作为运行期依赖
+（SDK 只取类型和少量工具函数），需要通过 `npm install` 装好：
 
 ```bash
 npm run login   # 扫码登录并保存凭证
 npm run serve   # 启动长轮询与外部 Provider 转发
 ```
 
+其他命令：
+
+```bash
+node dist/src/server/index.js help    # CLI 用法
+node dist/src/server/index.js start   # 默认命令，等价于 npm run serve
+```
+
+独立模式的 `provider` 不能是 `"openclaw"`，必须是 `rest` 或 `ws`。多账号时每个账号各跑一个
+长轮询 monitor，异步回调服务器全进程共用一个实例。
+
+独立模式会长期保留。上游 3.0 重构了消息主流程，合并时要把独立模式从"靠
+`channelRuntime` 缺席来分叉"改成"靠 `replyProvider` 存在来分叉"，但那属于内部实现，
+`npm run login` / `npm run serve` / `ilink-wechat.json` 的用法不受影响。细节见
+[docs/upstream-3.0-migration.md](./docs/upstream-3.0-migration.md)。
+
 ---
 
 ## 配置说明
 
-配置文件位置：`~/.openclaw/openclaw.json`
+两种模式读不同的文件：
+
+| 模式 | 配置文件 |
+|------|----------|
+| 插件模式 | `~/.openclaw/openclaw.json` 的 `channels.openclaw-weixin` |
+| 独立服务器模式 | 按优先级 `ILINK_CONFIG` → 当前目录 `ilink-wechat.json` → `<state>/openclaw.json` |
+
+独立服务器模式也接受 `openclaw.json` 格式，但只读其中的 `channels.openclaw-weixin.provider`，
+以及顶层 `accountId` / `accounts`。`quoteCache`、`errorNotices`、`mediaDownload` 这些通道级
+配置在独立服务器模式下不生效：进程内没有网关配置对象，引用缓存固定按默认策略开启，
+`errorNotices` 视为关闭（失败提示只在网关模式可配置）。
 
 ### 基础配置
 
@@ -63,6 +97,33 @@ npm run serve   # 启动长轮询与外部 Provider 转发
   }
 }
 ```
+
+### 引用消息缓存
+
+插件把入站消息写进本地 SQLite，用于还原只有 `svr_id` 的引用：
+
+```json
+{
+  "channels": {
+    "openclaw-weixin": {
+      "quoteCache": {
+        "enabled": true,
+        "retentionDays": 30,
+        "maxMessagesPerAccount": 10000,
+        "mediaRetentionDays": 7,
+        "maxMediaBytesPerAccount": 268435456,
+        "maxSingleMediaBytes": 26214400
+      }
+    }
+  }
+}
+```
+
+数据库在 `<state>/openclaw-weixin/ref-messages.sqlite`，媒体在同一目录下的受管子目录。
+`node:sqlite` 不可用时缓存自动关闭，不影响消息收发。独立服务器模式也会初始化这份缓存，
+日志启动时打印 `quote cache: enabled|disabled`。
+
+完整说明见上游的 [引用消息本地缓存开发说明](https://github.com/Tencent/openclaw-weixin/blob/main/docs/quote-cache_zh_CN.md)。
 
 ### 多账号支持（独立服务器模式）
 
@@ -123,6 +184,10 @@ npm run serve   # 启动长轮询与外部 Provider 转发
 
 外部服务收到请求后立即返回，处理完成后通过回调接口返回结果。
 
+> **`mode: "async"` 只在独立服务器模式下可用。** 回调 HTTP 服务器由 `src/server/` 启动；
+> 网关插件模式不会监听 `callbackPort`，在 `openclaw.json` 里写 `mode: "async"` 只会把
+> `requestId` 注册进内存然后永远等不到回调。网关模式请用同步模式或 OpenClaw 原生的 AI 管道。
+
 ```json
 {
   "channels": {
@@ -173,7 +238,7 @@ npm run serve   # 启动长轮询与外部 Provider 转发
 | `endpoint` | string | - | 外部服务地址（必填） |
 | `authToken` | string | - | 认证 Token |
 | `timeoutMs` | number | `30000` | 请求超时时间（毫秒） |
-| `fallbackMessage` | string | `"服务暂时不可用"` | 失败时的提示消息 |
+| `fallbackMessage` | string | `"❌ 服务暂时不可用，请稍后再试～"` | 失败时的提示消息 |
 
 ### REST 模式专属参数
 
@@ -182,9 +247,9 @@ npm run serve   # 启动长轮询与外部 Provider 转发
 | `authHeader` | string | `"Authorization"` | 认证 Header 名称 |
 | `requestFormat` | string | `"simple"` | 请求格式：`"simple"` / `"openai"` |
 | `mode` | string | `"sync"` | 模式：`"sync"` / `"async"` |
-| `callbackPort` | number | `8765` | 异步回调监听端口 |
+| `callbackPort` | number | `8765` | 异步回调监听端口（仅独立服务器模式） |
 | `callbackPath` | string | `"/callback"` | 异步回调路径 |
-| `callbackAuthToken` | string | - | 回调认证 Token |
+| `callbackAuthToken` | string | - | 回调认证 Token，请求头原样比对，不加 `Bearer` |
 
 ### WebSocket 模式专属参数
 
@@ -219,9 +284,18 @@ Authorization: your-api-key
   "contextToken": "xxx",
   "accountId": "bot-id",
   "mediaPath": "/tmp/media/image.jpg",
-  "mediaType": "image/*"
+  "mediaType": "image/*",
+  "quoted": {
+    "messageId": "7536791126174248840",
+    "body": "【标题】xxx 券后价 10.5 元",
+    "inline": false
+  }
 }
 ```
+
+`body` 只包含文本 item 的内容；纯媒体消息的 `body` 是空字符串，媒体信息在
+`mediaPath` / `mediaType` 里。`quoted` 只在用户引用了某条消息时出现，字段说明见
+[引用消息](#引用消息)。
 
 **响应：**
 
@@ -233,6 +307,9 @@ Authorization: your-api-key
 ```
 
 支持的响应字段：`text` / `reply` / `content` + `mediaUrl`
+
+`text` 字段存在但为空字符串（`{"text": ""}`）表示外部服务**主动不回复**，不会触发
+`fallbackMessage`；只有请求失败（超时、非 2xx、响应体无法解析）才会回退到兜底文案。
 
 ### REST 异步模式
 
@@ -305,22 +382,49 @@ Authorization: your-callback-secret
 }
 ```
 
+WS 模式只支持纯文本回复：响应帧里的 `text` / `reply` / `content` 或纯文本帧。要回媒体、
+要多次回复，用 REST 异步模式。
+
+---
+
+## 引用消息
+
+用户引用某条消息再发内容时，外部服务会在请求体里收到 `quoted` 对象。
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `messageId` | string | 被引用消息的服务端 ID，必定存在 |
+| `body` | string | 被引用的原文；引用的是媒体时是 `[图片]` / `[视频]` / `[文件]` / `[语音]` |
+| `quoteText` | string | 用户只选中了原文的一部分时，这里是选中片段 |
+| `inline` | boolean | `true` 表示引用内容由微信直接带在消息里，没有查本地缓存 |
+| `mediaPath` / `mediaType` / `mediaName` | string | 被引用的媒体还在磁盘上时给出的本地路径、MIME 和原文件名 |
+
+新版微信客户端常常只给一个 `svr_id`，不带原文。这种情况下插件会去本地 SQLite 引用缓存里
+还原；缓存里没有时 `body` 是 `[引用消息内容未缓存]`。引用缓存默认开启，见
+[引用消息缓存](#引用消息缓存)。
+
 ---
 
 ## 多媒体支持
 
 ### 接收的消息类型
 
-| 类型 | CQ 码 | 说明 |
-|------|-------|------|
-| 图片 | `[CQ:image,url=xxx]` | jpg/png/gif 等 |
-| 视频 | `[CQ:video,url=xxx]` | mp4 等 |
-| 文件 | `[CQ:file,url=xxx]` | 任意文件 |
-| 语音 | `[CQ:record,url=xxx]` | wav/mp3 等 |
+插件**不生成 CQ 码**。入站消息按媒体类型下载、解密后写成 `mediaPath`，同时在 `body` 里
+放一个媒体标签（仅当消息里没有文本 item 时）：
+
+| 类型 | `body` 中的标签 | 常见格式 |
+|------|-----------------|----------|
+| 图片 | `[图片]` | jpg/png/gif 等 |
+| 视频 | `[视频]` | mp4 等 |
+| 文件 | `[文件]` | 任意文件 |
+| 语音 | `[语音]` | wav/silk，有微信语音转文字时直接用文字 |
+
+消息同时带文本和媒体时，`body` 是文本内容，媒体只出现在 `mediaPath` / `mediaType` 里。
+一条消息有多个媒体时只取第一个（优先级 图片 > 视频 > 文件 > 语音）。
 
 ### 发送媒体
 
-**方式一：mediaUrl 字段**
+同步模式（REST sync / WS）一次只能回一条消息，携带一个 `mediaUrl`：
 
 ```json
 {
@@ -329,10 +433,21 @@ Authorization: your-callback-secret
 }
 ```
 
-**方式二：多图发送**
+本地路径与 `file://` 都支持：
+
+```json
+{ "text": "本地文件", "mediaUrl": "/path/to/file.pdf" }
+```
+
+```json
+{ "text": "file 协议", "mediaUrl": "file:///path/to/file.pdf" }
+```
+
+要一次发多张图，用 REST 异步模式的回调，`mediaUrls` 是数组：
 
 ```json
 {
+  "requestId": "cb-123456",
   "text": "这些是图片",
   "mediaUrls": [
     "https://example.com/img1.png",
@@ -341,21 +456,7 @@ Authorization: your-callback-secret
 }
 ```
 
-**方式三：本地文件**
-
-```json
-{
-  "text": "本地文件",
-  "mediaUrl": "/path/to/file.pdf"
-}
-```
-
-```json
-{
-  "text": "file 协议",
-  "mediaUrl": "file:///path/to/file.pdf"
-}
-```
+回调里的每个 URL 都会单独发一条微信消息，`text` 只挂在前一条上。
 
 ---
 
@@ -377,30 +478,48 @@ Authorization: your-callback-secret
 | 变量 | 说明 |
 |------|------|
 | `OPENCLAW_STATE_DIR` | 凭证与状态目录（默认 `~/.openclaw`） |
-| `OPENCLAW_LOG_LEVEL` | 日志级别：`TRACE` / `DEBUG` / `INFO` / `WARN` / `ERROR` |
+| `CLAWDBOT_STATE_DIR` | `OPENCLAW_STATE_DIR` 未设置时的兼容回退 |
+| `OPENCLAW_LOG_LEVEL` | 日志级别：`TRACE` / `DEBUG` / `INFO` / `WARN` / `ERROR` / `FATAL` |
 | `ILINK_CONFIG` | 独立服务器模式配置文件路径 |
-| `OPENCLAW_CONFIG` | OpenClaw 配置文件路径 |
+| `OPENCLAW_CONFIG` | 读取 `routeTag` / `acctwebProxy` / `promptBindOwner` / `verifyPin` 等通道配置时用的 openclaw.json 路径 |
+| `OPENCLAW_OAUTH_DIR` | 覆盖 allowFrom 与凭证目录（默认 `<state>/credentials`） |
+
+独立服务器模式的回调端口和路径不通过环境变量配置，写在 `provider` 里。
+
+---
+
+## 斜杠指令
+
+微信里直接发送，插件在转发给外部服务之前拦截：
+
+| 指令 | 说明 |
+|------|------|
+| `/echo <text>` | 原样回显，并附一条通道耗时统计 |
+| `/toggle-debug` | 开关调试模式，按账号生效 |
+
+其他以 `/` 开头的消息照常转发。
 
 ---
 
 ## 调试模式
 
-在微信中发送 `/toggle-debug` 命令开启调试模式，会收到全链路耗时信息：
+在微信中发送 `/toggle-debug` 开启后，每条外部服务回复前会额外发一条全链路耗时信息：
 
 ```
 ⏱ Debug 全链路
 ── 收消息 ──
 │ seq=xxx msgId=xxx from=xxx
-│ body="你好" (len=2) itemTypes=[TEXT]
+│ body="你好" (len=2) itemTypes=[1]
 ── 鉴权 & 路由 ──
 │ auth: cmdAuthorized=true senderAllowed=true
-│ route: agent=xxx session=xxx
 ── 耗时 ──
 ├ 平台→插件: 150ms
-├ 入站处理: 200ms
-├ AI生成+回复: 1500ms
 ├ 总耗时: 1850ms
+└ provider: rest
 ```
+
+`itemTypes` 是协议里的数字枚举：`1` 文本、`2` 图片、`3` 语音、`4` 文件、`5` 视频。
+外部服务路径没有 OpenClaw 的路由与 AI 段，所以不打印 `route` / `AI生成` 两行。
 
 ---
 
@@ -409,17 +528,19 @@ Authorization: your-callback-secret
 ```
 ilink-wechat/
 ├── src/
-│   ├── api/              # API 接口
-│   ├── auth/             # 认证相关
-│   ├── cdn/              # CDN 上传
-│   ├── config/           # 配置
-│   ├── media/            # 媒体处理
-│   ├── messaging/        # 消息处理核心
-│   ├── monitor/          # 长轮询监控
-│   ├── providers/        # 外部服务 Provider
-│   ├── server/           # 回调服务器
-│   ├── storage/          # 存储
-│   └── util/             # 工具函数
+│   ├── api/              # 微信后端接口
+│   ├── auth/             # 扫码登录、账号凭证、allowFrom
+│   ├── cdn/              # 媒体加解密与 CDN 上传
+│   ├── config/           # 配置 schema
+│   ├── media/            # 媒体下载与语音转码
+│   ├── messaging/        # 消息处理核心、引用缓存、发送
+│   ├── monitor/          # 网关模式长轮询
+│   ├── providers/        # 外部服务 Provider（fork 新增）
+│   ├── server/           # 独立服务器 CLI / monitor / 回调（fork 新增）
+│   ├── storage/          # 同步游标与状态目录
+│   └── util/             # 日志、随机数等
+├── index.ts              # 插件注册入口
+├── VERSIONING.md         # 版本与上游同步规则
 ├── ROADMAP.md            # 开发路线图
 └── package.json
 ```
@@ -428,23 +549,50 @@ ilink-wechat/
 
 ## 故障排查
 
-### 回调 404
+### 异步回调 404
 
-```
+```json
 { "ok": false, "error": "unknown or expired requestId" }
 ```
 
-**原因**：requestId 不存在或已过期（超过 10 分钟）
+**原因**：`requestId` 不在内存注册表里，或已超过 10 分钟 TTL。进程重启也会清空注册表。
 
 **解决**：
-- 检查 requestId 是否正确
+- 检查 `requestId` 回调时是否原样带回
 - 确保外部服务在 10 分钟内回调
+- 不要把同步模式的回复再走回调接口 —— 同步模式的请求没有注册 `requestId`
 
-### 认证失败 (401)
+### 回调 401
 
-**检查**：
-- `authToken` 配置是否正确
-- Header / Query / 消息体中的 Token 是否匹配
+```json
+{ "ok": false, "error": "unauthorized" }
+```
+
+配置了 `callbackAuthToken` 时，请求必须带 `Authorization: <callbackAuthToken>`（**不加**
+`Bearer` 前缀）。
+
+### 外部服务 401
+
+REST 模式的 `authToken` 原样放进 `authHeader`（默认 `Authorization`），这里**不会**自动加
+`Bearer`。需要 Bearer 前缀就把整个 `Bearer xxx` 写进 `authToken`。
+
+### 回复变成兜底文案
+
+兜底文案末尾的 `[FB-n]` 指出失败点：
+
+| 标签 | 含义 |
+|------|------|
+| `[FB-1]` `[FB-2]` | 异步模式 ACK 失败（非 2xx / 网络错误） |
+| `[FB-3]` | REST 同步模式返回非 2xx |
+| `[FB-4]` | REST 同步模式超时或网络错误 |
+| `[FB-5]` | REST 响应体为空 |
+| `[FB-6]` `[FB-7]` | `requestFormat: "openai"` / `"simple"` 响应里没有回复字段 |
+| `[FB-8]` | 响应体不是 JSON，且当作文本处理后为空 |
+| `[FB-9]` | 当前 Node 没有全局 `WebSocket` |
+| `[FB-10]` | WS 服务端返回空内容 |
+| `[FB-11]` | WS 连接或交换过程出错 |
+
+`{"text": ""}` 不会产生兜底文案，那是外部服务主动不回复。
 
 ### WebSocket 连接失败
 

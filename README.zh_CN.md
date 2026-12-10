@@ -7,6 +7,10 @@
 
 [English](./README.md)
 
+> 本页是上游官方 README 的中文版，描述插件的网关模式。本 fork 新增的**独立服务器模式**
+> （不依赖 OpenClaw 网关，转发给外部 REST / WebSocket 服务）、外部 Provider 参数、引用
+> 消息转发和版本约定，见 [README.md](./README.md) 与 [VERSIONING.md](./VERSIONING.md)。
+
 OpenClaw 的微信渠道插件。通过扫码登录将 OpenClaw Gateway 连接到微信，并通过微信后端收发消息。
 
 ## 主要能力
@@ -127,7 +131,7 @@ openclaw config set session.dmScope per-account-channel-peer
 
 如需调整保留时间或空间限制，可配置 `channels.openclaw-weixin.quoteCache`。默认文本缓存保留 30 天、
 每个账号最多 10,000 条；媒体缓存保留 7 天、每个账号最多 256 MiB、单个文件最多 25 MiB。
-完整配置、存储行为和验证说明见[引用消息本地缓存开发说明](./docs/quote-cache_zh_CN.md)。
+完整配置、存储行为和验证说明见[引用消息本地缓存开发说明](https://github.com/Tencent/openclaw-weixin/blob/main/docs/quote-cache_zh_CN.md)。
 
 ## 卸载
 
@@ -162,11 +166,13 @@ openclaw gateway restart
 
 | 需求 | 文档 |
 | --- | --- |
-| 后端对接 | [微信后端 API 协议](./docs/protocol_zh_CN.md) |
-| CI 和本地质量检查 | [CI 指南](./docs/ci_zh_CN.md) |
-| 开发与本地验证 | [开发者指南](./docs/development_zh_CN.md) |
+| 后端对接 | [微信后端 API 协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md) |
+| CI 和本地质量检查 | [CI 指南](https://github.com/Tencent/openclaw-weixin/blob/main/docs/ci_zh_CN.md) |
+| 开发与本地验证 | [开发者指南](https://github.com/Tencent/openclaw-weixin/blob/main/docs/development_zh_CN.md) |
 | OpenClaw 渠道配置 | [OpenClaw Channels](https://docs.openclaw.ai/channels) |
 | 发布历史 | [CHANGELOG.zh_CN.md](./CHANGELOG.zh_CN.md) |
+| 独立服务器模式 | [README.md](./README.md) |
+| 版本与上游同步 | [VERSIONING.md](./VERSIONING.md) |
 
 后端协议文档面向实现或对接兼容后端的开发者，普通用户安装插件时不需要阅读。
 
@@ -174,10 +180,17 @@ openclaw gateway restart
 
 本项目使用 npm，并要求 Node.js `>=22.13.0`。
 
+本 fork 的检查命令（不含上游的格式与 Lint 步骤）：
+
 ```bash
 npm ci --ignore-scripts
-npm run ci
+npm run typecheck
+npx vitest run
+npm run build
 ```
+
+上游 `docs/` 里的 CI、开发者指南仍以 `npm run ci` 为准，但本仓库没有引入
+`oxfmt` / `oxlint`，也移除了上游的大部分单元测试，按上游文档执行会在第一步失败。
 
 修改功能或测试时，可以单独运行覆盖率检查：
 
@@ -185,13 +198,13 @@ npm run ci
 npm run test:coverage
 ```
 
-Pull Request 会在 GitHub Actions 中执行质量检查、单元测试、覆盖率、构建和 npm 包冒烟测试。详细说明见 [CI 指南](./docs/ci_zh_CN.md)。
+Pull Request 会在 GitHub Actions 中执行质量检查、单元测试、覆盖率、构建和 npm 包冒烟测试。详细说明见 [CI 指南](https://github.com/Tencent/openclaw-weixin/blob/main/docs/ci_zh_CN.md)。
 
-从 worktree 创建、依赖安装到本地打包和插件安装的完整流程见[开发者指南](./docs/development_zh_CN.md)。
+从 worktree 创建、依赖安装到本地打包和插件安装的完整流程见[开发者指南](https://github.com/Tencent/openclaw-weixin/blob/main/docs/development_zh_CN.md)。
 
 ## 参与贡献
 
-欢迎提交问题、改进文档、补充测试和贡献代码。请保持 Pull Request 聚焦，并附上验证结果。修改后端集成时，请同步更新[协议文档](./docs/protocol_zh_CN.md)。
+欢迎提交问题、改进文档、补充测试和贡献代码。请保持 Pull Request 聚焦，并附上验证结果。修改后端集成时，请同步更新[协议文档](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md)。
 
 ## License
 

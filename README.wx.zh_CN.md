@@ -2,6 +2,10 @@
 
 [English](./README.wx.md)
 
+> **归档文档。** 本文件是上游 2.1.x 时期 README 的快照，保留是因为它包含本仓库唯一一份
+> 微信后端协议说明。版本兼容表、安装步骤已经过时，当前用法见 [README.md](./README.md)，
+> 版本匹配以 [VERSIONING.md](./VERSIONING.md) 为准。
+
 OpenClaw 的微信渠道插件，支持通过扫码完成登录授权。
 
 ## 兼容性
