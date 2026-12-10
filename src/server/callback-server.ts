@@ -27,7 +27,7 @@
 import http from "node:http";
 import path from "node:path";
 
-import { resolvePreferredOpenClawTmpDir } from "openclaw/plugin-sdk/infra-runtime";
+import { resolvePreferredOpenClawTmpDir } from "openclaw/plugin-sdk/temp-path";
 
 import { callbackRegistry } from "../providers/callback-registry.js";
 import { sendMessageWeixin } from "../messaging/send.js";

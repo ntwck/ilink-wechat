@@ -38,6 +38,18 @@ export type MonitorWeixinOpts = {
 };
 
 /**
+ * Resolve the configured external reply provider from the channel section.
+ * Returns undefined when no provider is configured, so the OpenClaw dispatch
+ * path is used unchanged.
+ */
+export function resolveMonitorReplyProvider(
+  config: import("openclaw/plugin-sdk/core").OpenClawConfig,
+): ReplyProvider | undefined {
+  const section = config.channels?.["openclaw-weixin"] as Record<string, unknown> | undefined;
+  return createReplyProvider(section?.provider);
+}
+
+/**
  * Long-poll loop: getUpdates -> normalize -> recordInboundSession -> dispatchReplyFromConfig.
  * Runs until abort.
  */
@@ -69,8 +81,7 @@ export async function monitorWeixinProvider(opts: MonitorWeixinOpts): Promise<vo
   // external REST/WS service instead of the OpenClaw agent pipeline.
   let replyProvider: ReplyProvider | undefined;
   try {
-    const section = config.channels?.["openclaw-weixin"] as Record<string, unknown> | undefined;
-    replyProvider = createReplyProvider(section?.provider);
+    replyProvider = resolveMonitorReplyProvider(config);
     if (replyProvider) {
       aLog.info(`[monitor] external reply provider: type=${replyProvider.type}`);
       log(`[weixin] external reply provider enabled: type=${replyProvider.type}`);
