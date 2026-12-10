@@ -77,6 +77,37 @@ describe("callback server", () => {
     expect(calls[1][0].text).toBe("");
   });
 
+  it("downloads remote media and sends the downloaded path", async () => {
+    const port = await getFreePort();
+    const handle = startCallbackServer({ port, path: "/callback", authToken: "secret" });
+    close = () => handle.close();
+    callbackRegistry.register("req-remote", {
+      to: "user@im.wechat",
+      baseUrl: "https://example.test",
+      token: "token",
+      contextToken: "ctx",
+      accountId: "account-1",
+      cdnBaseUrl: "https://cdn.example.test",
+    });
+
+    const response = await fetch(`http://127.0.0.1:${port}/callback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "secret" },
+      body: JSON.stringify({
+        requestId: "req-remote",
+        mediaUrl: "https://example.com/a.png",
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    await waitFor(() => sendWeixinMediaFile.mock.calls.length === 1);
+
+    expect(downloadRemoteImageToTemp).toHaveBeenCalledTimes(1);
+    expect(downloadRemoteImageToTemp.mock.calls[0][0]).toBe("https://example.com/a.png");
+    const calls = sendWeixinMediaFile.mock.calls as unknown as Array<[{ filePath: string }]>;
+    expect(calls[0][0].filePath).toBe("/tmp/remote-media.png");
+  });
+
   it("rejects a callback without the configured auth token", async () => {
     const port = await getFreePort();
     const handle = startCallbackServer({ port, path: "/callback", authToken: "secret" });
