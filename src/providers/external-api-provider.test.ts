@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { WsReplyProvider } from "./external-api-provider.js";
+import { RestReplyProvider, WsReplyProvider } from "./external-api-provider.js";
 
 const request = {
   from: "user@im.wechat",
@@ -104,5 +104,52 @@ describe("WsReplyProvider authMode", () => {
 
     expect(frames[0].url).not.toContain("token=");
     expect(JSON.parse(frames[0].frames[0]).authToken).toBeUndefined();
+  });
+});
+
+describe("RestReplyProvider empty-reply handling", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function stubFetch(body: string, status = 200): void {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(body, { status, headers: { "Content-Type": "application/json" } })),
+    );
+  }
+
+  it("returns nothing to send when the provider replies with an empty text field", async () => {
+    stubFetch(JSON.stringify({ text: "" }));
+    const provider = new RestReplyProvider({ type: "rest", endpoint: "http://localhost/chat" });
+
+    const response = await provider.generateReply({ from: "u", body: "hi", accountId: "a" });
+
+    expect(response.text).toBeUndefined();
+    expect(response.mediaUrl).toBeUndefined();
+    expect(response.pendingCallbackId).toBeUndefined();
+  });
+
+  it("still uses the fallback when no reply field is present at all", async () => {
+    stubFetch(JSON.stringify({ somethingElse: 1 }));
+    const provider = new RestReplyProvider({
+      type: "rest",
+      endpoint: "http://localhost/chat",
+      fallbackMessage: "FAILED",
+    });
+
+    const response = await provider.generateReply({ from: "u", body: "hi", accountId: "a" });
+
+    expect(response.text).toBe("FAILED [FB-7]");
+  });
+
+  it("returns the reply text when one is present", async () => {
+    stubFetch(JSON.stringify({ text: "hello" }));
+    const provider = new RestReplyProvider({ type: "rest", endpoint: "http://localhost/chat" });
+
+    const response = await provider.generateReply({ from: "u", body: "hi", accountId: "a" });
+
+    expect(response.text).toBe("hello");
   });
 });

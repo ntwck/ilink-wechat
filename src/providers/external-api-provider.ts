@@ -236,15 +236,29 @@ export class RestReplyProvider implements ReplyProvider {
         // OpenAI chat completions: choices[0].message.content
         const choices = parsed.choices as Array<{ message?: { content?: string } }> | undefined;
         const content = choices?.[0]?.message?.content?.trim();
-        if (content) return { text: content };
-        logger.warn(`[external-rest] OpenAI response has no choices[0].message.content`);
-        return { text: fallbackMessage + " [FB-6]" };
+        if (!content) {
+          if (typeof choices?.[0]?.message?.content === "string") {
+            logger.debug(`[external-rest] OpenAI response carried empty content, nothing to send`);
+            return {};
+          }
+          logger.warn(`[external-rest] OpenAI response has no choices[0].message.content`);
+          return { text: fallbackMessage + " [FB-6]" };
+        }
+        return { text: content };
       }
 
       // simple format: reply | text | content field
       const text = (parsed.reply ?? parsed.text ?? parsed.content) as string | undefined;
       const mediaUrl = parsed.mediaUrl as string | undefined;
       if (!text?.trim() && !mediaUrl) {
+        // A reply field that is present but empty means the provider chose not to
+        // answer (e.g. an adapter that timed out and returned ""). That is an
+        // intentional no-reply, not a failure, so it must not be replaced by the
+        // fallback message.
+        if (typeof text === "string") {
+          logger.debug(`[external-rest] Response carried an empty reply, nothing to send`);
+          return {};
+        }
         logger.warn(
           `[external-rest] Response has no reply/text/content field: ${rawText.slice(0, 200)}`,
         );
