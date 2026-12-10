@@ -1,6 +1,6 @@
 {
   "name": "@tencent-weixin/openclaw-weixin",
-  "version": "2.4.10",
+  "version": "2.4.10-fork.1",
   "description": "OpenClaw Weixin channel (fork: retains standalone server mode)",
   "license": "MIT",
   "author": "Tencent",
