@@ -90,4 +90,61 @@ describe("callback server", () => {
 
     expect(response.status).toBe(401);
   });
+
+  it("treats file:// URLs as local media", async () => {
+    const port = await getFreePort();
+    const handle = startCallbackServer({ port, path: "/callback", authToken: "secret" });
+    close = () => handle.close();
+    callbackRegistry.register("req-file", {
+      to: "user@im.wechat",
+      baseUrl: "https://example.test",
+      token: "token",
+      contextToken: "ctx",
+      accountId: "account-1",
+      cdnBaseUrl: "https://cdn.example.test",
+    });
+
+    const response = await fetch(`http://127.0.0.1:${port}/callback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "secret" },
+      body: JSON.stringify({ requestId: "req-file", mediaUrl: "file:///tmp/c.png" }),
+    });
+
+    expect(response.status).toBe(200);
+    await waitFor(() => sendWeixinMediaFile.mock.calls.length === 1);
+
+    const calls = sendWeixinMediaFile.mock.calls as unknown as Array<[{ filePath: string }]>;
+    expect(calls[0][0].filePath).toBe("/tmp/c.png");
+  });
+
+  it("captions the first media item actually sent", async () => {
+    const port = await getFreePort();
+    const handle = startCallbackServer({ port, path: "/callback", authToken: "secret" });
+    close = () => handle.close();
+    callbackRegistry.register("req-caption", {
+      to: "user@im.wechat",
+      baseUrl: "https://example.test",
+      token: "token",
+      contextToken: "ctx",
+      accountId: "account-1",
+      cdnBaseUrl: "https://cdn.example.test",
+    });
+
+    const response = await fetch(`http://127.0.0.1:${port}/callback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "secret" },
+      body: JSON.stringify({
+        requestId: "req-caption",
+        text: "cap",
+        mediaUrls: ["ftp://unsupported/x.png", "/tmp/a.png"],
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    await waitFor(() => sendWeixinMediaFile.mock.calls.length === 1);
+
+    const calls = sendWeixinMediaFile.mock.calls as unknown as Array<[{ text: string; filePath: string }]>;
+    expect(calls[0][0].filePath).toBe("/tmp/a.png");
+    expect(calls[0][0].text).toBe("cap");
+  });
 });

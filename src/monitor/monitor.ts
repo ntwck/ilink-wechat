@@ -1,5 +1,5 @@
 import type { ChannelAccountSnapshot } from "openclaw/plugin-sdk/channel-contract";
-import type { PluginRuntime } from "openclaw/plugin-sdk/core";
+import type { OpenClawConfig, PluginRuntime } from "openclaw/plugin-sdk/core";
 
 import { getUpdates, classifyFetchError } from "../api/api.js";
 import { WeixinConfigManager } from "../api/config-cache.js";
@@ -43,7 +43,7 @@ export type MonitorWeixinOpts = {
  * path is used unchanged.
  */
 export function resolveMonitorReplyProvider(
-  config: import("openclaw/plugin-sdk/core").OpenClawConfig,
+  config: OpenClawConfig,
 ): ReplyProvider | undefined {
   const section = config.channels?.["openclaw-weixin"] as Record<string, unknown> | undefined;
   return createReplyProvider(section?.provider);

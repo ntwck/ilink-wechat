@@ -95,6 +95,20 @@ function resolveConfigPath(): string {
   return path.join(resolveStateDir(), "openclaw.json");
 }
 
+function parseAccounts(raw: unknown): AccountConfig[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const accounts: AccountConfig[] = [];
+  for (const entry of raw) {
+    const account = entry as AccountConfig | null;
+    if (!account || typeof account !== "object" || typeof account.accountId !== "string" || !account.accountId.trim()) {
+      printError(`Invalid accounts config: each entry needs a non-empty accountId`);
+      process.exit(1);
+    }
+    accounts.push(account);
+  }
+  return accounts;
+}
+
 function loadConfig(): StandaloneConfig {
   const cfgPath = resolveConfigPath();
   if (!fs.existsSync(cfgPath)) {
@@ -127,7 +141,7 @@ function loadConfig(): StandaloneConfig {
     if (channelSection?.provider) {
       return {
         accountId: typeof obj.accountId === "string" ? obj.accountId : undefined,
-        accounts: Array.isArray(obj.accounts) ? obj.accounts as AccountConfig[] : undefined,
+        accounts: parseAccounts(obj.accounts),
         provider: channelSection.provider as ProviderConfig,
       };
     }
@@ -137,7 +151,7 @@ function loadConfig(): StandaloneConfig {
   if (obj.provider && typeof obj.provider === "object") {
     return {
       accountId: typeof obj.accountId === "string" ? obj.accountId : undefined,
-      accounts: Array.isArray(obj.accounts) ? obj.accounts as AccountConfig[] : undefined,
+      accounts: parseAccounts(obj.accounts),
       provider: obj.provider as ProviderConfig,
     };
   }
@@ -188,7 +202,7 @@ function resolveAccounts(cfg: StandaloneConfig): ResolvedAccount[] {
         printError(`Invalid accounts config: missing accountId`);
         process.exit(1);
       }
-      const normalizedId = acc.accountId.includes("-") ? acc.accountId : normalizeAccountId(acc.accountId);
+      const normalizedId = normalizeAccountId(acc.accountId);
       const account = loadWeixinAccount(normalizedId);
       if (!account?.token) {
         printError(`Account "${normalizedId}" not found or has no token. Run \`login\` first.`);
@@ -205,7 +219,7 @@ function resolveAccounts(cfg: StandaloneConfig): ResolvedAccount[] {
 
   // 兼容旧格式：单 accountId
   if (cfg.accountId) {
-    const normalized = cfg.accountId.includes("-") ? cfg.accountId : normalizeAccountId(cfg.accountId);
+    const normalized = normalizeAccountId(cfg.accountId);
     const account = loadWeixinAccount(normalized);
     if (!account?.token) {
       printError(`Account "${normalized}" not found or has no token. Run \`login\` first.`);
@@ -350,11 +364,6 @@ async function runStart(): Promise<void> {
     const cdnBaseUrl = CDN_BASE_URL;
     const token = resolved.account?.token ?? "";
 
-    if (!token) {
-      printError(`No token found for account ${resolved.accountId}. Run \`login\` first.`);
-      process.exit(1);
-    }
-
     accountRunners.push({
       accountId: resolved.accountId,
       replyProvider,
@@ -371,21 +380,17 @@ async function runStart(): Promise<void> {
   for (const runner of accountRunners) {
     print(`   account ${runner.accountId}: provider=${runner.replyProvider.type} endpoint=${runner.endpoint ?? "-"}`);
   }
-  print(`   provider: ${accountRunners[0].replyProvider.type}${cfg.provider.mode === "async" ? " (async)" : ""}`);
   print(`   logFile : ${logger.getLogFilePath()}`);
 
   // 启动回调服务器（共享）- 如果任一账号使用 async 模式
   let callbackHandle: import("./callback-server.js").CallbackServerHandle | undefined;
-  const hasAsyncMode = cfg.provider.mode === "async" ||
-    resolvedAccounts.some(a => a.provider.mode === "async");
+  const asyncProvider = resolvedAccounts.find(a => a.provider.mode === "async")?.provider;
 
-  if (hasAsyncMode) {
-    // 使用第一个 async provider 的配置
-    const asyncConfig = resolvedAccounts.find(a => a.provider.mode === "async")?.provider ?? cfg.provider;
+  if (asyncProvider) {
     callbackHandle = startCallbackServer({
-      port: asyncConfig.callbackPort,
-      path: asyncConfig.callbackPath,
-      authToken: asyncConfig.callbackAuthToken,
+      port: asyncProvider.callbackPort,
+      path: asyncProvider.callbackPath,
+      authToken: asyncProvider.callbackAuthToken,
     });
   }
 
@@ -410,7 +415,7 @@ async function runStart(): Promise<void> {
   process.on("SIGTERM", shutdown);
 
   // Notify the upstream weixin service per account that this bot is online.
-  for (const runner of accountRunners) {
+  await Promise.all(accountRunners.map(async (runner) => {
     try {
       const resp = await notifyStart({ baseUrl: runner.baseUrl, token: runner.token });
       if (resp.ret !== undefined && resp.ret !== 0) {
@@ -421,7 +426,7 @@ async function runStart(): Promise<void> {
     } catch (err) {
       printError(`[${runner.accountId}] notifyStart failed during startup (ignored): ${String(err)}`);
     }
-  }
+  }));
 
   // 并行启动所有账号的 monitor
   const monitors = accountRunners.map((runner) => {

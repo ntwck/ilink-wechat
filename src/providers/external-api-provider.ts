@@ -265,10 +265,12 @@ export class RestReplyProvider implements ReplyProvider {
 // WebSocket provider
 // ---------------------------------------------------------------------------
 
+export const WS_AUTH_MODES = ["query", "message", "both"] as const;
+export type WsAuthMode = (typeof WS_AUTH_MODES)[number];
+
 export interface WsProviderConfig {
   type: "ws";
   endpoint: string;
-  /** Auth token for WebSocket connection. */
   authToken?: string;
   /**
    * How to send the auth token:
@@ -276,7 +278,7 @@ export interface WsProviderConfig {
    * - "message": include authToken field in the first message payload
    * - "both": send in both URL query and message payload
    */
-  authMode?: "query" | "message" | "both";
+  authMode?: WsAuthMode;
   /** Per-request timeout in ms (default: 30 000). */
   timeoutMs?: number;
   /** Message sent to the user when the WS server fails or times out. */
@@ -322,7 +324,6 @@ export class WsReplyProvider implements ReplyProvider {
       const token = this.cfg.authToken?.trim();
       const authMode = this.cfg.authMode ?? "query";
 
-      // Build WebSocket URL with optional query token
       let wsUrl = this.cfg.endpoint;
       if (token && (authMode === "query" || authMode === "both")) {
         const url = new URL(wsUrl);
@@ -352,7 +353,6 @@ export class WsReplyProvider implements ReplyProvider {
           ...(req.mediaPath ? { mediaPath: req.mediaPath, mediaType: req.mediaType } : {}),
         };
 
-        // Include authToken in message payload if mode is "message" or "both"
         if (token && (authMode === "message" || authMode === "both")) {
           payload.authToken = token;
         }

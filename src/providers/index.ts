@@ -9,7 +9,7 @@
  * existing OpenClaw dispatch path is used unchanged.
  */
 
-import { RestReplyProvider, WsReplyProvider } from "./external-api-provider.js";
+import { RestReplyProvider, WsReplyProvider, WS_AUTH_MODES } from "./external-api-provider.js";
 import type { RestProviderConfig, WsProviderConfig } from "./external-api-provider.js";
 import type { ReplyProvider } from "./types.js";
 
@@ -67,8 +67,8 @@ export function createReplyProvider(cfg: unknown): ReplyProvider | undefined {
         `[provider] type="ws" requires a non-empty "endpoint" field in channels.openclaw-weixin.provider`,
       );
     }
-    const authMode = ["query", "message", "both"].includes(c.authMode as string)
-      ? (c.authMode as "query" | "message" | "both")
+    const authMode = WS_AUTH_MODES.includes(c.authMode as (typeof WS_AUTH_MODES)[number])
+      ? (c.authMode as (typeof WS_AUTH_MODES)[number])
       : undefined;
     return new WsReplyProvider({
       type: "ws",
