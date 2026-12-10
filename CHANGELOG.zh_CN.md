@@ -13,6 +13,12 @@
 - 恢复网关模式下的 external provider 支持（`monitor.ts` 重新解析 `channels.openclaw-weixin.provider`）。
 - `standalone-monitor.ts` 适配：`SESSION_EXPIRED_ERRCODE` → `STALE_TOKEN_ERRCODE`；`getUpdates` 传入 `abortSignal`（停止时立即中断长轮询）；接入 `classifyFetchError` 日志。
 - 独立服务器启动/停止时调用 `notifyStart`/`notifyStop`；登录命令处理 `alreadyConnected`（binded_redirect）。
+- **恢复多账号独立运行**：`ilink-wechat.json` 的 `accounts[]` 为每个账号启动独立 monitor，支持按账号覆盖 `provider`，异步回调服务器共享。
+- **恢复异步回调媒体**：回调支持 `mediaUrl` 与 `mediaUrls[]`；注册表携带 `cdnBaseUrl` 以便上传媒体。
+- **恢复 WebSocket 认证模式**：`authMode` 支持 `query`、`message`、`both`，工厂函数会正确传递。
+- **恢复回调注册表清理**：10 分钟 TTL、30 秒清理、可重复读取的 `get()` 语义。
+- **独立模式安全的 outbound hook**：hook 模块按需加载，`message_sent` 发送失败不会产生未处理的 Promise 拒绝。
+- 新增 provider 工厂、回调注册表、回调服务器、outbound hook、monitor provider 解析的 Vitest 覆盖。
 
 ## [2.4.10] - 2026-10-10
 

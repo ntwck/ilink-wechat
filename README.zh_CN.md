@@ -84,6 +84,8 @@ openclaw channels login --channel openclaw-weixin
 openclaw config set session.dmScope per-account-channel-peer
 ```
 
+独立服务器模式不使用 `openclaw channels login`，而是在 `ilink-wechat.json` 中用 `accounts[]` 配置多个账号，并为每个账号可选地覆盖 `provider`；每个账号运行独立 monitor，异步回调服务器共享。
+
 ### 自定义 BotAgent
 
 可以设置一个用于后台日志归因和监控的标识：

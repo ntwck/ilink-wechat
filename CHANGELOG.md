@@ -13,6 +13,12 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/) format.
 - Restored gateway-mode external provider support (`monitor.ts` re-resolves `channels.openclaw-weixin.provider`).
 - `standalone-monitor.ts` adaptations: `SESSION_EXPIRED_ERRCODE` → `STALE_TOKEN_ERRCODE`; `getUpdates` now receives `abortSignal` (immediate long-poll cancellation on stop); `classifyFetchError` logging.
 - The standalone server calls `notifyStart`/`notifyStop` on start/shutdown; the login command handles `alreadyConnected` (binded_redirect).
+- **Multi-account standalone serving restored:** `accounts[]` in `ilink-wechat.json` runs one monitor per account, supports per-account `provider` overrides, and shares one async callback server.
+- **Async callback media restored:** callbacks accept `mediaUrl` and `mediaUrls[]`; registry entries carry `cdnBaseUrl` so media uploads work.
+- **WebSocket auth modes restored:** `authMode` supports `query`, `message`, and `both`, and the provider factory forwards it.
+- **Callback registry cleanup restored:** 10-minute TTL, 30-second cleanup, and multi-consume `get()` semantics.
+- **Standalone-safe outbound hooks:** hook modules load defensively, and `message_sent` emission never rejects in standalone mode.
+- Added focused Vitest coverage for the provider factory, callback registry, callback server, outbound hooks, and monitor provider resolution.
 
 ## [2.4.10] - 2026-10-10
 
