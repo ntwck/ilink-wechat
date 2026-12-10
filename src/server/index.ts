@@ -41,6 +41,12 @@ import { createReplyProvider } from "../providers/index.js";
 import { runStandaloneMonitor } from "./standalone-monitor.js";
 import { startCallbackServer } from "./callback-server.js";
 import {
+  closeQuoteStore,
+  getQuoteStore,
+  initializeQuoteStore,
+} from "../messaging/quote-store.js";
+import type { OpenClawConfig } from "openclaw/plugin-sdk/core";
+import {
   parseAccounts,
   resolveAccounts as resolveAccountsCore,
   selectAsyncProvider,
@@ -323,6 +329,11 @@ async function runStart(): Promise<void> {
     }
     ac.abort();
     callbackHandle?.close().catch(() => undefined);
+    try {
+      closeQuoteStore();
+    } catch {
+      // best-effort
+    }
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
@@ -340,6 +351,21 @@ async function runStart(): Promise<void> {
       printError(`[${runner.accountId}] notifyStart failed during startup (ignored): ${String(err)}`);
     }
   }));
+
+  // The quote cache lets an ID-only reference be resolved back to its message.
+  // The gateway initialises it in channel.startAccount; standalone mode has no
+  // gateway, so initialise it here for every account before the monitors start.
+  try {
+    await initializeQuoteStore({} as OpenClawConfig, accountRunners[0]?.accountId);
+    for (const runner of accountRunners.slice(1)) {
+      await initializeQuoteStore({} as OpenClawConfig, runner.accountId);
+    }
+    if (accountRunners.length > 0) {
+      print(`   quote cache: ${getQuoteStore() ? "enabled" : "disabled"}`);
+    }
+  } catch (err) {
+    printError(`quote cache initialisation failed (ignored): ${String(err)}`);
+  }
 
   // 并行启动所有账号的 monitor
   const monitors = accountRunners.map((runner) => {
