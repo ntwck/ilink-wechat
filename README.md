@@ -374,13 +374,16 @@ Authorization: your-callback-secret
 
 | 变量 | 说明 |
 |------|------|
-| `HTTP_LISTEN_PORT` | HTTP 服务监听端口 |
+| `OPENCLAW_STATE_DIR` | 凭证与状态目录（默认 `~/.openclaw`） |
+| `OPENCLAW_LOG_LEVEL` | 日志级别：`TRACE` / `DEBUG` / `INFO` / `WARN` / `ERROR` |
+| `ILINK_CONFIG` | 独立服务器模式配置文件路径 |
+| `OPENCLAW_CONFIG` | OpenClaw 配置文件路径 |
 
 ---
 
 ## 调试模式
 
-在微信中发送 `/debug` 命令开启调试模式，会收到全链路耗时信息：
+在微信中发送 `/toggle-debug` 命令开启调试模式，会收到全链路耗时信息：
 
 ```
 ⏱ Debug 全链路

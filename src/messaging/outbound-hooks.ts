@@ -2,29 +2,28 @@ import { logger } from "../util/logger.js";
 
 const CHANNEL_ID = "openclaw-weixin";
 
-let hookRuntimeModule: typeof import("openclaw/plugin-sdk/hook-runtime") | null = null;
-let pluginRuntimeModule: typeof import("openclaw/plugin-sdk/plugin-runtime") | null = null;
-let hookRuntimeLoadAttempted = false;
+let hookRuntimeLoad: Promise<{
+  hookRuntime: typeof import("openclaw/plugin-sdk/hook-runtime") | null;
+  pluginRuntime: typeof import("openclaw/plugin-sdk/plugin-runtime") | null;
+}> | null = null;
 
 async function loadHookRuntime(): Promise<{
   hookRuntime: typeof import("openclaw/plugin-sdk/hook-runtime") | null;
   pluginRuntime: typeof import("openclaw/plugin-sdk/plugin-runtime") | null;
 }> {
-  if (hookRuntimeLoadAttempted) {
-    return { hookRuntime: hookRuntimeModule, pluginRuntime: pluginRuntimeModule };
-  }
-  hookRuntimeLoadAttempted = true;
-  try {
-    const [hookRuntime, pluginRuntime] = await Promise.all([
-      import("openclaw/plugin-sdk/hook-runtime"),
-      import("openclaw/plugin-sdk/plugin-runtime"),
-    ]);
-    hookRuntimeModule = hookRuntime;
-    pluginRuntimeModule = pluginRuntime;
-    return { hookRuntime, pluginRuntime };
-  } catch {
-    return { hookRuntime: null, pluginRuntime: null };
-  }
+  if (hookRuntimeLoad) return hookRuntimeLoad;
+  hookRuntimeLoad = (async () => {
+    try {
+      const [hookRuntime, pluginRuntime] = await Promise.all([
+        import("openclaw/plugin-sdk/hook-runtime"),
+        import("openclaw/plugin-sdk/plugin-runtime"),
+      ]);
+      return { hookRuntime, pluginRuntime };
+    } catch {
+      return { hookRuntime: null, pluginRuntime: null };
+    }
+  })();
+  return hookRuntimeLoad;
 }
 
 /**

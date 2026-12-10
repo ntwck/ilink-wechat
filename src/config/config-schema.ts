@@ -35,6 +35,8 @@ const quoteCacheSchema = z.object({
 export const WeixinConfigSchema = weixinAccountSchema.extend({
   accounts: z.record(z.string(), weixinAccountSchema).optional(),
   replyProgressMessages: z.boolean().default(true),
+  /** External reply provider; validated and consumed by createReplyProvider. */
+  provider: z.record(z.string(), z.unknown()).optional(),
   quoteCache: quoteCacheSchema.default({
     enabled: true,
     retentionDays: 30,

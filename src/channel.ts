@@ -202,6 +202,11 @@ export const weixinPlugin: ChannelPlugin<ResolvedWeixinAccount> = {
           default: true,
           description: "Send structured tool-call progress messages.",
         },
+        provider: {
+          type: "object",
+          additionalProperties: true,
+          description: "External reply provider (rest or ws). Consumed by the monitor.",
+        },
         quoteCache: {
           type: "object",
           additionalProperties: false,

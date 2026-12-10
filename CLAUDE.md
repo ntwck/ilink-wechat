@@ -97,7 +97,7 @@ Account IDs are normalized (`normalizeAccountId`, e.g. `hex@im.bot` → `hex-im-
 ### Configuration
 
 - Plugin mode: `~/.openclaw/openclaw.json` → `channels.openclaw-weixin` (schema in `src/config/config-schema.ts`; provider section is parsed separately by `createReplyProvider`).
-- Standalone mode, in priority order: `ILINK_CONFIG`, `./ilink-wechat.json`, then `<state>/openclaw.json` (only its `channels.openclaw-weixin.provider` is read). Standalone format: `{ provider, accountId?, accounts?: [{ accountId, provider? }] }`. In multi-account mode each account gets its own monitor/provider; the async callback server is shared.
+- Standalone mode, in priority order: `ILINK_CONFIG`, `./ilink-wechat.json`, then `<state>/openclaw.json`. From `openclaw.json` it reads `channels.openclaw-weixin.provider` plus top-level `accountId`/`accounts`. Standalone format: `{ provider, accountId?, accounts?: [{ accountId, provider? }] }`. In multi-account mode each account gets its own monitor/provider; the async callback server is shared.
 
 Runtime env vars: `OPENCLAW_STATE_DIR`, `OPENCLAW_LOG_LEVEL` (`TRACE|DEBUG|INFO|WARN|ERROR`, default INFO), `ILINK_CONFIG`, `OPENCLAW_CONFIG`, `OPENCLAW_OAUTH_DIR`.
 
