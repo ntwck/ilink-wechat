@@ -8,6 +8,10 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ### Fork sync notes (standalone server edition)
 
+- **Versioning contract added** (`VERSIONING.md`): versions are `<upstream-version>-fork.<n>`, the counter resets to `1` on each upstream sync, and fork-only changes increment it. `package.json`, `openclaw.plugin.json`, and `ilink-wechat.json` now all report `2.4.10-fork.1`.
+- **Quoted messages now reach external providers**: REST and WebSocket request payloads carry a structured `quoted` field (id, body, partial selection, media), and the standalone server initialises the quote cache so ID-only references resolve to their original content instead of `[引用消息内容未缓存]`.
+- **Empty replies no longer trigger the fallback message**: a provider returning `{"text": ""}` means "no reply", not a failure.
+
 - Rebased onto the official npm package `@tencent-weixin/openclaw-weixin@2.4.10`, bringing in all upstream fixes and features: Node 24 `fetch failed` fix, `iLink-App-Id` header fix, `binded_redirect`/verify-code login, `notifyStart`/`notifyStop` presence notifications, SQLite-backed quote message restoration, tool-call progress messages, outbound hooks (`message_sending`/`message_sent`), `classifyFetchError` network error classification, and more.
 - **The fork's standalone server mode is retained**: `src/server/` (CLI + standalone monitor + async callback server) and `src/providers/` (REST/WS reply providers). `npm run login` / `npm run serve` usage is unchanged from 2.1.8.
 - Restored gateway-mode external provider support (`monitor.ts` re-resolves `channels.openclaw-weixin.provider`).

@@ -21,6 +21,10 @@ npm run clean
 npm test             # vitest run --coverage
 ```
 
+## Versioning
+
+See `VERSIONING.md` for the full rules. In short: the version is `<upstream-version>-fork.<n>`, the counter resets to `1` on every upstream sync, and it must match in `package.json`, `openclaw.plugin.json`, and `ilink-wechat.json`. Fork-only deltas are listed there so the next sync can find them without re-deriving the diff.
+
 There are focused Vitest files for the provider factory, callback registry, callback server, outbound hooks, and monitor provider resolution. Run one with `npx vitest run path/to/file.test.ts`.
 
 Standalone mode:
