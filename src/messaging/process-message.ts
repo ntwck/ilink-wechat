@@ -30,7 +30,7 @@ import {
   isMediaItem,
   resolveStoredQuoteContext,
 } from "./inbound.js";
-import type { WeixinInboundMediaOpts } from "./inbound.js";
+import type { WeixinInboundMediaOpts, WeixinMsgContext } from "./inbound.js";
 import { sendWeixinMediaFile } from "./send-media.js";
 import { StreamingMarkdownFilter } from "./markdown-filter.js";
 import { sendMessageWeixin } from "./send.js";
@@ -123,6 +123,37 @@ async function standaloneMediaSave(
 // ---------------------------------------------------------------------------
 
 /**
+ * Normalise a quoted message into the provider-facing shape.
+ *
+ * `resolveStoredQuoteContext` has already run, so `ctx` carries the resolved
+ * body/quote text and the quoted media (when it is still on disk). A quote that
+ * only carries an inline body is taken from the reference itself.
+ */
+function buildQuotedMessage(
+  full: WeixinMessage,
+  ctx: WeixinMsgContext,
+): import("../providers/types.js").QuotedMessage | undefined {
+  const item = full.item_list?.find((i) => i.ref_msg);
+  const ref = item?.ref_msg;
+  if (!ref) return undefined;
+
+  const messageId = ref.svr_id?.trim() || ref.message_item?.msg_id?.trim();
+  if (!messageId) return undefined;
+
+  const inlineBody = ref.message_item?.text_item?.text?.trim() || ref.title?.trim() || undefined;
+  const resolvedBody = ctx.ReplyToBody?.trim() || undefined;
+
+  return {
+    messageId,
+    ...(resolvedBody ?? inlineBody ? { body: resolvedBody ?? inlineBody } : {}),
+    ...(ctx.ReplyToQuoteText ? { quoteText: ctx.ReplyToQuoteText } : {}),
+    inline: Boolean(inlineBody) && !resolvedBody,
+    ...(ctx.MediaPath ? { mediaPath: ctx.MediaPath } : {}),
+    ...(ctx.MediaType ? { mediaType: ctx.MediaType } : {}),
+  };
+}
+
+/**
  * Dispatch a reply via an external REST or WebSocket provider.
  * Called instead of the OpenClaw dispatchReplyFromConfig path when
  * deps.replyProvider is set.
@@ -132,11 +163,13 @@ async function dispatchWithExternalProvider(
   deps: ProcessMessageDeps,
   mediaOpts: WeixinInboundMediaOpts,
   contextToken: string | undefined,
+  ctx: WeixinMsgContext,
 ): Promise<void> {
   if (!deps.replyProvider) return;
 
   const to = full.from_user_id ?? "";
   const body = full.item_list ? extractTextBody(full.item_list) : "";
+  const quoted = buildQuotedMessage(full, ctx);
 
   logger.info(
     `[external-provider] dispatch: provider=${deps.replyProvider.type} to=${to} bodyLen=${body.length} hasMedia=${Boolean(mediaOpts.decryptedPicPath ?? mediaOpts.decryptedVideoPath ?? mediaOpts.decryptedFilePath ?? mediaOpts.decryptedVoicePath)}`,
@@ -184,6 +217,7 @@ async function dispatchWithExternalProvider(
       mediaPath,
       mediaType,
       accountId: deps.accountId,
+      ...(quoted ? { quoted } : {}),
       // Pre-register the callback context before the POST is dispatched so that an
       // external server that calls back before (or concurrently with) the HTTP ACK
       // still finds the context in the registry.
@@ -545,7 +579,7 @@ export async function processOneMessage(
   // External provider path — bypasses OpenClaw route/session/dispatch (fork).
   // -------------------------------------------------------------------------
   if (deps.replyProvider) {
-    await dispatchWithExternalProvider(full, deps, mediaOpts, contextToken);
+    await dispatchWithExternalProvider(full, deps, mediaOpts, contextToken, ctx);
     if (debug && contextToken) {
       const dispatchDoneAt = Date.now();
       const eventTs = full.create_time_ms ?? 0;

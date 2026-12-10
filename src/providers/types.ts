@@ -5,6 +5,30 @@
  * call a user-supplied REST endpoint or WebSocket server instead.
  */
 
+/**
+ * A message the user quoted when sending this one.
+ *
+ * WeChat delivers quotes either inline or as an ID-only reference that must be
+ * resolved from the local quote store; both shapes are normalised into this
+ * structure so a provider never has to know which one arrived.
+ */
+export interface QuotedMessage {
+  /** Server message ID of the quoted message. */
+  messageId: string;
+  /** Quoted text, or a placeholder such as `[图片]` when the quote was media. */
+  body?: string;
+  /** The selected substring, when the user quoted only part of a message. */
+  quoteText?: string;
+  /** True when the quote came from an inline reference rather than a stored lookup. */
+  inline: boolean;
+  /** Local path to the quoted media, when it is still available on disk. */
+  mediaPath?: string;
+  /** MIME type of the quoted media. */
+  mediaType?: string;
+  /** Original filename of the quoted attachment. */
+  mediaName?: string;
+}
+
 /** Inbound message data passed to an external reply provider. */
 export interface ExternalReplyRequest {
   /** WeChat sender user ID */
@@ -19,6 +43,8 @@ export interface ExternalReplyRequest {
   mediaType?: string;
   /** Bot account ID */
   accountId: string;
+  /** Message the user quoted, when this message is a reply to one. */
+  quoted?: QuotedMessage;
   /**
    * Optional hook called by REST providers operating in async mode, invoked with
    * the requestId *before* the POST is dispatched.  Callers can use this to

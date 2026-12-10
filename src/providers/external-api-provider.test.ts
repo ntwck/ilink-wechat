@@ -153,3 +153,47 @@ describe("RestReplyProvider empty-reply handling", () => {
     expect(response.text).toBe("hello");
   });
 });
+
+describe("RestReplyProvider quoted messages", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("forwards the quoted message in the request body", async () => {
+    let captured: Record<string, unknown> = {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        captured = JSON.parse(String(init.body));
+        return new Response(JSON.stringify({ text: "ok" }), { status: 200 });
+      }),
+    );
+    const provider = new RestReplyProvider({ type: "rest", endpoint: "http://localhost/chat" });
+
+    await provider.generateReply({
+      from: "u",
+      body: "收到",
+      accountId: "a",
+      quoted: { messageId: "msg-1", body: "原始消息", inline: true },
+    });
+
+    expect(captured.quoted).toEqual({ messageId: "msg-1", body: "原始消息", inline: true });
+  });
+
+  it("omits the quoted field when the message is not a reply", async () => {
+    let captured: Record<string, unknown> = {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        captured = JSON.parse(String(init.body));
+        return new Response(JSON.stringify({ text: "ok" }), { status: 200 });
+      }),
+    );
+    const provider = new RestReplyProvider({ type: "rest", endpoint: "http://localhost/chat" });
+
+    await provider.generateReply({ from: "u", body: "hi", accountId: "a" });
+
+    expect("quoted" in captured).toBe(false);
+  });
+});

@@ -221,6 +221,7 @@ export class RestReplyProvider implements ReplyProvider {
       accountId: req.accountId,
       ...(requestId ? { requestId } : {}),
       ...(req.mediaPath ? { mediaPath: req.mediaPath, mediaType: req.mediaType } : {}),
+      ...(req.quoted ? { quoted: req.quoted } : {}),
     };
   }
 
@@ -365,6 +366,7 @@ export class WsReplyProvider implements ReplyProvider {
           contextToken: req.contextToken,
           accountId: req.accountId,
           ...(req.mediaPath ? { mediaPath: req.mediaPath, mediaType: req.mediaType } : {}),
+          ...(req.quoted ? { quoted: req.quoted } : {}),
         };
 
         if (token && (authMode === "message" || authMode === "both")) {
