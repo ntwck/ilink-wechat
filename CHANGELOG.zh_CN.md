@@ -4,7 +4,54 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/) 格式。
 
-## [2.4.5] - 2026-06-22
+## [未发布]
+
+### Fork 同步说明（独立服务器版）
+
+- 以官方 npm `@tencent-weixin/openclaw-weixin@2.4.10` 为基线同步全部补丁与新功能：Node 24 `fetch failed` 修复、`iLink-App-Id` 请求头修复、`binded_redirect`/配对码登录、`notifyStart`/`notifyStop` 在线状态通知、引用消息 SQLite 还原、工具调用进度消息、外发 hook（`message_sending`/`message_sent`）、`classifyFetchError` 网络错误分类等。
+- **保留 fork 的独立服务器模式**：`src/server/`（CLI + standalone monitor + async 回调服务器）与 `src/providers/`（REST/WS 回复 provider），`npm run login` / `npm run serve` 与 2.1.8 用法不变。
+- 恢复网关模式下的 external provider 支持（`monitor.ts` 重新解析 `channels.openclaw-weixin.provider`）。
+- `standalone-monitor.ts` 适配：`SESSION_EXPIRED_ERRCODE` → `STALE_TOKEN_ERRCODE`；`getUpdates` 传入 `abortSignal`（停止时立即中断长轮询）；接入 `classifyFetchError` 日志。
+- 独立服务器启动/停止时调用 `notifyStart`/`notifyStop`；登录命令处理 `alreadyConnected`（binded_redirect）。
+- **恢复多账号独立运行**：`ilink-wechat.json` 的 `accounts[]` 为每个账号启动独立 monitor，支持按账号覆盖 `provider`，异步回调服务器共享。
+- **恢复异步回调媒体**：回调支持 `mediaUrl` 与 `mediaUrls[]`；注册表携带 `cdnBaseUrl` 以便上传媒体。
+- **恢复 WebSocket 认证模式**：`authMode` 支持 `query`、`message`、`both`，工厂函数会正确传递。
+- **恢复回调注册表清理**：10 分钟 TTL、30 秒清理、可重复读取的 `get()` 语义。
+- **独立模式安全的 outbound hook**：hook 模块按需加载，`message_sent` 发送失败不会产生未处理的 Promise 拒绝。
+- 新增 provider 工厂、回调注册表、回调服务器、outbound hook、monitor provider 解析的 Vitest 覆盖。
+
+## [2.4.10] - 2026-10-10
+
+### 修复
+
+- **OpenClaw 2026.10 插件兼容性：** 更新消息入口授权、输入状态回调、临时目录与配置修改所用的 Plugin SDK 接口，修复新版 OpenClaw 无法加载微信插件的问题，并保留对旧版稳定版的兼容（#338）。
+- **配对数据读取：** 移除没有生产调用者的配对文件写入器及旧锁依赖，保留配对读取与账号清理行为；补充读取缺失或损坏文件时不写回文件的校验（#271，感谢 @steipete）。
+
+## [2.4.9] - 2026-09-17
+
+### 修复
+
+- **OpenClaw 2026.9.x 入站回复兼容性：** 为低层 `dispatchReplyFromConfig` 调用绑定 Gateway 已发布的模型运行时，修复 `PreparedModelCatalogConfigReplacedError` 导致微信入站消息丢失的问题（#311、#312；方案受 @yuzheng14 提交的 #313 启发）。
+
+## [2.4.9-beta.0] - 2026-09-08
+
+### 新增
+
+- **新版微信引用消息还原：** 对消息 ID 做无损解析，并用按账号、会话隔离的 SQLite 旁路存储还原只携带 `svr_id` 的文本引用和局部引用。入站图片、视频、语音及附件可以保留在插件专属的 OpenClaw 受管目录中，并支持按时间、条数、空间和单文件大小淘汰；还原引用附件时会提供工具访问提示，便于 agent 在自动抽取失败后定位并读取文件。
+- **兼容降级：** `node:sqlite` 不可用或 `quoteCache.enabled=false` 时关闭引用缓存，不启用内存替代方案；缓存异常不会影响正常消息收发。
+- **开发文档：** 新增通用开发与 CI 流程说明，以及本地引用缓存的设计和验证说明。
+
+### 变更
+
+- **Node.js 运行时最低版本：** 要求 Node.js `>=22.13.0`，以便在无需实验性开关的情况下使用内置的 `node:sqlite` API。开发验证目标为 OpenClaw `2026.8.1`；声明的运行时 peer 最低版本仍为 `>=2026.5.12`。
+
+## [2.4.7] - 2026-08-31
+
+### 修复
+
+- **OpenClaw 2026.8.1 Plugin SDK 兼容性：** 将 `createTypingCallbacks` 的导入路径从已删除的兼容子路径 `openclaw/plugin-sdk/channel-runtime` 调整为 `openclaw/plugin-sdk/channel-message`。新路径继续兼容插件声明的最低宿主版本 OpenClaw 2026.5.12。
+
+## [2.4.6] - 2026-06-22
 
 ### 新增
 
@@ -146,3 +193,5 @@
 ### 修复
 
 - 解决在 **OpenClaw 2026.3.31 及更新版本**上安装插件时出现的 **dangerous code pattern** 提示（宿主插件安装 / 静态检查）。
+
+> AI生成

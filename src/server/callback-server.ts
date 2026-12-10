@@ -27,7 +27,7 @@
 import http from "node:http";
 import path from "node:path";
 
-import { resolvePreferredOpenClawTmpDir } from "openclaw/plugin-sdk/infra-runtime";
+import { resolvePreferredOpenClawTmpDir } from "openclaw/plugin-sdk/temp-path";
 
 import { callbackRegistry } from "../providers/callback-registry.js";
 import { sendMessageWeixin } from "../messaging/send.js";
@@ -37,12 +37,10 @@ import { logger } from "../util/logger.js";
 
 const MEDIA_OUTBOUND_TEMP_DIR = path.join(resolvePreferredOpenClawTmpDir(), "weixin/media/outbound-temp");
 
-/** Returns true when mediaUrl refers to a local filesystem path (absolute or relative). */
 function isLocalFilePath(mediaUrl: string): boolean {
-  return !mediaUrl.includes("://");
+  return !mediaUrl.includes("://") || mediaUrl.startsWith("file://");
 }
 
-/** Resolve the effective filePath from a mediaUrl. */
 function resolveMediaFilePath(mediaUrl: string): string {
   if (mediaUrl.startsWith("file://")) return new URL(mediaUrl).pathname;
   if (!path.isAbsolute(mediaUrl)) return path.resolve(mediaUrl);
@@ -76,7 +74,6 @@ export function startCallbackServer(cfg: CallbackServerConfig = {}): CallbackSer
   const cbPath = cfg.path ?? DEFAULT_PATH;
   const authToken = cfg.authToken?.trim() || undefined;
 
-  // Start periodic cleanup of expired registry entries
   callbackRegistry.startCleanup();
 
   const server = http.createServer((req, res) => {
@@ -130,10 +127,8 @@ export function startCallbackServer(cfg: CallbackServerConfig = {}): CallbackSer
 
       const replyText = typeof body.text === "string" ? body.text.trim() : "";
       const mediaUrl = typeof body.mediaUrl === "string" ? body.mediaUrl.trim() : "";
-      // 支持 mediaUrls 数组（多图/多文件）
       const mediaUrlsRaw = Array.isArray(body.mediaUrls) ? body.mediaUrls : [];
       const mediaUrls = mediaUrlsRaw.filter((u: unknown): u is string => typeof u === "string" && u.trim() !== "");
-      // 合并为统一的列表：mediaUrl 优先，然后 mediaUrls
       const allMediaUrls = mediaUrl ? [mediaUrl, ...mediaUrls] : mediaUrls;
 
       if (!replyText && allMediaUrls.length === 0) {
@@ -165,10 +160,9 @@ export function startCallbackServer(cfg: CallbackServerConfig = {}): CallbackSer
           };
 
           if (allMediaUrls.length > 0) {
-            for (let i = 0; i < allMediaUrls.length; i++) {
-              const url = allMediaUrls[i];
-              // 只在第一条媒体附带文本 caption
-              const caption = i === 0 ? (replyText || "") : "";
+            let sentCount = 0;
+            for (const url of allMediaUrls) {
+              const caption = sentCount === 0 ? (replyText || "") : "";
 
               let filePath: string;
               if (isLocalFilePath(url)) {
@@ -190,10 +184,10 @@ export function startCallbackServer(cfg: CallbackServerConfig = {}): CallbackSer
                 opts: sendOpts,
                 cdnBaseUrl: ctx.cdnBaseUrl,
               });
-              logger.info(`[callback-server] media[${i + 1}/${allMediaUrls.length}] sent OK to=${ctx.to} requestId=${requestId}`);
+              sentCount += 1;
+              logger.info(`[callback-server] media[${sentCount}/${allMediaUrls.length}] sent OK to=${ctx.to} requestId=${requestId}`);
             }
           } else if (replyText) {
-            // Text-only reply
             await sendMessageWeixin({
               to: ctx.to,
               text: replyText,

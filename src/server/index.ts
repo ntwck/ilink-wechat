@@ -30,16 +30,22 @@
  */
 
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { normalizeAccountId } from "openclaw/plugin-sdk/account-id";
 
 import { loadWeixinAccount, listIndexedWeixinAccountIds, saveWeixinAccount, registerWeixinAccountId, clearStaleAccountsForUserId, DEFAULT_BASE_URL, CDN_BASE_URL } from "../auth/accounts.js";
+import { notifyStart, notifyStop } from "../api/api.js";
 import { clearContextTokensForAccount } from "../messaging/inbound.js";
 import { startWeixinLoginWithQr, waitForWeixinLogin, DEFAULT_ILINK_BOT_TYPE } from "../auth/login-qr.js";
 import { createReplyProvider } from "../providers/index.js";
 import { runStandaloneMonitor } from "./standalone-monitor.js";
 import { startCallbackServer } from "./callback-server.js";
+import {
+  parseAccounts,
+  resolveAccounts as resolveAccountsCore,
+  selectAsyncProvider,
+} from "./account-config.js";
+import type { ProviderConfig, ResolvedAccount, StandaloneConfig } from "./account-config.js";
 import { resolveStateDir } from "../storage/state-dir.js";
 import { logger } from "../util/logger.js";
 
@@ -47,41 +53,14 @@ import { logger } from "../util/logger.js";
 // Config loading
 // ---------------------------------------------------------------------------
 
-type ProviderConfig = {
-  type: string;
-  endpoint?: string;
-  authToken?: string;
-  authHeader?: string;
-  timeoutMs?: number;
-  fallbackMessage?: string;
-  requestFormat?: string;
-  mode?: string;
-  callbackPort?: number;
-  callbackPath?: string;
-  callbackAuthToken?: string;
-};
-
-type AccountConfig = {
-  /** Account ID (required). */
-  accountId: string;
-  /** Optional per-account provider override. If not set, uses the top-level provider. */
-  provider?: ProviderConfig;
-};
-
-type StandaloneConfig = {
-  /** Explicit account ID to use (optional when only one account is registered). */
-  accountId?: string;
-  /** Multiple accounts configuration. When set, each account runs its own monitor. */
-  accounts?: AccountConfig[];
-  /** Provider config (used as default for all accounts). */
-  provider: ProviderConfig;
-};
-
-type ResolvedAccount = {
-  accountId: string;
-  account: ReturnType<typeof loadWeixinAccount>;
-  provider: ProviderConfig;
-};
+function readAccountsOrDefault(raw: unknown): StandaloneConfig["accounts"] {
+  const parsed = parseAccounts(raw);
+  if (!parsed.ok) {
+    printError(parsed.error ?? "Invalid accounts config");
+    process.exit(1);
+  }
+  return parsed.value;
+}
 
 function resolveConfigPath(): string {
   const env = process.env.ILINK_CONFIG?.trim();
@@ -127,7 +106,7 @@ function loadConfig(): StandaloneConfig {
     if (channelSection?.provider) {
       return {
         accountId: typeof obj.accountId === "string" ? obj.accountId : undefined,
-        accounts: Array.isArray(obj.accounts) ? obj.accounts as AccountConfig[] : undefined,
+        accounts: readAccountsOrDefault(obj.accounts),
         provider: channelSection.provider as ProviderConfig,
       };
     }
@@ -137,7 +116,7 @@ function loadConfig(): StandaloneConfig {
   if (obj.provider && typeof obj.provider === "object") {
     return {
       accountId: typeof obj.accountId === "string" ? obj.accountId : undefined,
-      accounts: Array.isArray(obj.accounts) ? obj.accounts as AccountConfig[] : undefined,
+      accounts: readAccountsOrDefault(obj.accounts),
       provider: obj.provider as ProviderConfig,
     };
   }
@@ -169,73 +148,21 @@ function loadConfig(): StandaloneConfig {
 // Account resolution
 // ---------------------------------------------------------------------------
 
-function resolveAccounts(cfg: StandaloneConfig): ResolvedAccount[] {
-  const allIds = listIndexedWeixinAccountIds();
-
-  if (allIds.length === 0) {
-    printError(
-      `No WeChat accounts found in ${resolveStateDir()}.\n` +
-        `Run: npm run login`,
-    );
+function resolveAccounts(cfg: StandaloneConfig): ResolvedAccount<ReturnType<typeof loadWeixinAccount>>[] {
+  const result = resolveAccountsForStart(cfg);
+  if (!result.ok || !result.value) {
+    printError(result.error ?? "Unable to resolve standalone accounts");
     process.exit(1);
   }
+  return result.value;
+}
 
-  // 优先使用 accounts 数组配置
-  if (cfg.accounts && cfg.accounts.length > 0) {
-    const resolved: ResolvedAccount[] = [];
-    for (const acc of cfg.accounts) {
-      if (!acc.accountId) {
-        printError(`Invalid accounts config: missing accountId`);
-        process.exit(1);
-      }
-      const normalizedId = acc.accountId.includes("-") ? acc.accountId : normalizeAccountId(acc.accountId);
-      const account = loadWeixinAccount(normalizedId);
-      if (!account?.token) {
-        printError(`Account "${normalizedId}" not found or has no token. Run \`login\` first.`);
-        process.exit(1);
-      }
-      resolved.push({
-        accountId: normalizedId,
-        account,
-        provider: acc.provider ?? cfg.provider,
-      });
-    }
-    return resolved;
-  }
-
-  // 兼容旧格式：单 accountId
-  if (cfg.accountId) {
-    const normalized = cfg.accountId.includes("-") ? cfg.accountId : normalizeAccountId(cfg.accountId);
-    const account = loadWeixinAccount(normalized);
-    if (!account?.token) {
-      printError(`Account "${normalized}" not found or has no token. Run \`login\` first.`);
-      process.exit(1);
-    }
-    return [{ accountId: normalized, account, provider: cfg.provider }];
-  }
-
-  // 无 accountId 配置：单账号时自动使用，多账号时报错
-  if (allIds.length === 1) {
-    const accountId = allIds[0];
-    const account = loadWeixinAccount(accountId);
-    if (!account?.token) {
-      printError(`Account "${accountId}" has no token. Run \`login\` first.`);
-      process.exit(1);
-    }
-    return [{ accountId, account, provider: cfg.provider }];
-  }
-
-  // 多账号但未配置 accountId
-  printError(
-    `Multiple accounts registered (${allIds.join(", ")}).\n` +
-      `Add "accounts" array or "accountId" to your config file.\n\n` +
-      `Example:\n` +
-      JSON.stringify({
-        accounts: allIds.map(id => ({ accountId: id })),
-        provider: cfg.provider,
-      }, null, 2),
-  );
-  process.exit(1);
+function resolveAccountsForStart(cfg: StandaloneConfig) {
+  return resolveAccountsCore(cfg, {
+    allIds: listIndexedWeixinAccountIds(),
+    loadAccount: loadWeixinAccount,
+    normalize: normalizeAccountId,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -298,6 +225,12 @@ async function runLogin(): Promise<void> {
     print(`\n下一步：运行以下命令启动机器人：`);
     print(`  npm run serve\n`);
     print(`  (或: node dist/src/server/index.js start)\n`);
+  } else if (waitResult.alreadyConnected) {
+    // binded_redirect: the scanned bot is already bound to this instance and the
+    // existing local credentials remain valid — treat as success (official 2.4.3 fix).
+    print(`\n✅ ${waitResult.message}`);
+    print(`\n下一步：运行以下命令启动机器人：`);
+    print(`  npm run serve\n`);
   } else {
     printError(`登录失败：${waitResult.message}`);
     process.exit(1);
@@ -330,6 +263,7 @@ async function runStart(): Promise<void> {
     baseUrl: string;
     cdnBaseUrl: string;
     token: string;
+    endpoint?: string;
   }> = [];
 
   for (const resolved of resolvedAccounts) {
@@ -343,38 +277,33 @@ async function runStart(): Promise<void> {
     const cdnBaseUrl = CDN_BASE_URL;
     const token = resolved.account?.token ?? "";
 
-    if (!token) {
-      printError(`No token found for account ${resolved.accountId}. Run \`login\` first.`);
-      process.exit(1);
-    }
-
     accountRunners.push({
       accountId: resolved.accountId,
       replyProvider,
       baseUrl,
       cdnBaseUrl,
       token,
+      endpoint: resolved.provider.endpoint,
     });
   }
 
   // 打印启动信息
   print(`\n🤖 ilink-wechat standalone server`);
   print(`   accounts: ${accountRunners.map(r => r.accountId).join(", ")}`);
-  print(`   provider: ${accountRunners[0].replyProvider.type}${cfg.provider.mode === "async" ? " (async)" : ""}`);
+  for (const runner of accountRunners) {
+    print(`   account ${runner.accountId}: provider=${runner.replyProvider.type} endpoint=${runner.endpoint ?? "-"}`);
+  }
   print(`   logFile : ${logger.getLogFilePath()}`);
 
   // 启动回调服务器（共享）- 如果任一账号使用 async 模式
   let callbackHandle: import("./callback-server.js").CallbackServerHandle | undefined;
-  const hasAsyncMode = cfg.provider.mode === "async" ||
-    resolvedAccounts.some(a => a.provider.mode === "async");
+  const asyncProvider = selectAsyncProvider(resolvedAccounts);
 
-  if (hasAsyncMode) {
-    // 使用第一个 async provider 的配置
-    const asyncConfig = resolvedAccounts.find(a => a.provider.mode === "async")?.provider ?? cfg.provider;
+  if (asyncProvider) {
     callbackHandle = startCallbackServer({
-      port: asyncConfig.callbackPort,
-      path: asyncConfig.callbackPath,
-      authToken: asyncConfig.callbackAuthToken,
+      port: asyncProvider.callbackPort,
+      path: asyncProvider.callbackPath,
+      authToken: asyncProvider.callbackAuthToken,
     });
   }
 
@@ -384,11 +313,33 @@ async function runStart(): Promise<void> {
   const ac = new AbortController();
   const shutdown = (): void => {
     print(`\n[ilink-wechat] Shutting down ${accountRunners.length} account(s)...`);
+    // Notify the upstream weixin service per account that this bot is going offline.
+    for (const runner of accountRunners) {
+      void notifyStop({ baseUrl: runner.baseUrl, token: runner.token })
+        .then(() => print(`   [${runner.accountId}] notifyStop ok`))
+        .catch((err) =>
+          printError(`[${runner.accountId}] notifyStop failed during shutdown (ignored): ${String(err)}`),
+        );
+    }
     ac.abort();
     callbackHandle?.close().catch(() => undefined);
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
+
+  // Notify the upstream weixin service per account that this bot is online.
+  await Promise.all(accountRunners.map(async (runner) => {
+    try {
+      const resp = await notifyStart({ baseUrl: runner.baseUrl, token: runner.token });
+      if (resp.ret !== undefined && resp.ret !== 0) {
+        printError(`[${runner.accountId}] notifyStart: ret=${resp.ret} errmsg=${resp.errmsg ?? ""}`);
+      } else {
+        print(`   [${runner.accountId}] notifyStart ok`);
+      }
+    } catch (err) {
+      printError(`[${runner.accountId}] notifyStart failed during startup (ignored): ${String(err)}`);
+    }
+  }));
 
   // 并行启动所有账号的 monitor
   const monitors = accountRunners.map((runner) => {
@@ -402,7 +353,9 @@ async function runStart(): Promise<void> {
       log: (msg) => print(`[${runner.accountId}] ${msg}`),
       errLog: (msg) => printError(`[${runner.accountId}] ${msg}`),
     }).catch((err) => {
-      printError(`[${runner.accountId}] Monitor crashed: ${String(err)}`);
+      if (!ac.signal.aborted) {
+        printError(`[${runner.accountId}] Monitor crashed: ${String(err)}`);
+      }
     });
   });
 

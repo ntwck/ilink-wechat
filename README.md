@@ -17,6 +17,8 @@
 
 ### 安装
 
+要求 Node.js ≥ 22.13.0（引用消息缓存使用内置 `node:sqlite`）。
+
 ```bash
 npm install
 npm run build
@@ -25,7 +27,7 @@ npm run build
 ### 登录
 
 ```bash
-# 扫码登录微信
+# 插件模式：扫码登录微信
 openclaw channels login --channel openclaw-weixin
 ```
 
@@ -33,6 +35,15 @@ openclaw channels login --channel openclaw-weixin
 
 ```bash
 openclaw start
+```
+
+### 独立服务器模式
+
+不依赖 OpenClaw 网关时，使用仓库内置的独立进程：
+
+```bash
+npm run login   # 扫码登录并保存凭证
+npm run serve   # 启动长轮询与外部 Provider 转发
 ```
 
 ---
@@ -52,6 +63,34 @@ openclaw start
   }
 }
 ```
+
+### 多账号支持（独立服务器模式）
+
+`ilink-wechat.json` 用 `accounts` 数组同时运行多个账号，每个账号可覆盖顶层 `provider`：
+
+```json
+{
+  "accounts": [
+    { "accountId": "account-1-im-bot" },
+    {
+      "accountId": "account-2-im-bot",
+      "provider": { "type": "rest", "endpoint": "http://localhost:8081/chat" }
+    }
+  ],
+  "provider": {
+    "type": "rest",
+    "endpoint": "http://localhost:8080/chat",
+    "mode": "async",
+    "callbackPort": 8765,
+    "callbackPath": "/callback",
+    "callbackAuthToken": "callback-secret"
+  }
+}
+```
+
+每个账号启动自己的长轮询 monitor；异步回调服务器由所有账号共享。只登录一个账号且未配置 `accountId` 时，服务器会自动选择该账号。
+
+完整示例见 `ilink-wechat.multi-account.example.json`。
 
 ### 外部服务 Provider 配置
 
@@ -335,13 +374,16 @@ Authorization: your-callback-secret
 
 | 变量 | 说明 |
 |------|------|
-| `HTTP_LISTEN_PORT` | HTTP 服务监听端口 |
+| `OPENCLAW_STATE_DIR` | 凭证与状态目录（默认 `~/.openclaw`） |
+| `OPENCLAW_LOG_LEVEL` | 日志级别：`TRACE` / `DEBUG` / `INFO` / `WARN` / `ERROR` |
+| `ILINK_CONFIG` | 独立服务器模式配置文件路径 |
+| `OPENCLAW_CONFIG` | OpenClaw 配置文件路径 |
 
 ---
 
 ## 调试模式
 
-在微信中发送 `/debug` 命令开启调试模式，会收到全链路耗时信息：
+在微信中发送 `/toggle-debug` 命令开启调试模式，会收到全链路耗时信息：
 
 ```
 ⏱ Debug 全链路
