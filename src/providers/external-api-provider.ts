@@ -60,6 +60,12 @@ export interface RestProviderConfig {
    */
   callbackPort?: number;
   /**
+   * Interface for the async callback HTTP server to bind (default: "127.0.0.1").
+   * Set "0.0.0.0" only when the external server calls back from another host.
+   * Only used when mode="async".
+   */
+  callbackHost?: string;
+  /**
    * URL path for the async callback endpoint (default: "/callback").
    * Only used when mode="async".
    */

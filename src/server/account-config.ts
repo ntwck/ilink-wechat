@@ -8,6 +8,7 @@ export type ProviderConfig = {
   requestFormat?: string;
   mode?: string;
   callbackPort?: number;
+  callbackHost?: string;
   callbackPath?: string;
   callbackAuthToken?: string;
 };

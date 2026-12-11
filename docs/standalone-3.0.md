@@ -41,14 +41,35 @@ const ownerId = loadWeixinAccount(accountId)?.userId?.trim();
 const senderAllowed = !ownerId || senderId === ownerId;
 ```
 
-本分支**保留上游这个行为**，没有回移植 allowFrom 文件读取。原因是 3.0 的登录流程会把
-`userId` 写进账号凭证，而 2.4.10 时代的账号文件可能没有这个字段。两种情况：
+本分支在上游这个行为之上**加了一层独立模式专用的发送者白名单**，因为独立模式会把放行的
+每条消息转发给运营者自己的 REST/WS 后端，静默放行所有人不可接受。
 
-- 账号文件有 `userId`（3.0 重新登录过）：只放行本人，和网关模式一致。
-- 账号文件没有 `userId`：`ownerId` 为空，**所有消息都放行**。
+判定顺序（`src/server/standalone-allowlist.ts`）：
 
-升级到本分支后如果发现行为不对，先用 `npm run login` 重新登录一次账号，让凭证补上
-`userId`。
+1. allowFrom 文件非空 → 只放行文件里的 ID（`<state>/credentials/openclaw-weixin-<accountId>-allowFrom.json`）。
+2. 否则只放行扫码登录时的 `userId`（账号凭证里的 `userId`）。
+3. 两者都没有 → **拒绝所有人**，并在启动时打印一条 error 级告警。
+
+网关模式不受影响，仍是上游的 `userId` 判定。升级到本分支后如果账号文件没有 `userId`、
+也没有 allowFrom 文件，机器人会拒收所有消息——运行 `npm run login` 补上 `userId`，或写一个
+allowFrom 文件。
+
+## 媒体路径边界
+
+外部 provider 的 `mediaUrl` 与回调的 `mediaUrl`/`mediaUrls` 都可以是本地路径。为避免被诱导
+读取任意本地文件（例如账号凭证、SSH 私钥）并上传到微信，只有位于以下根目录内的本地路径
+会被读取：
+
+- 系统的临时目录（`os.tmpdir()`），provider 下载的远程媒体也落在这里；
+- `<state>/media`（引用缓存媒体）。
+
+越界的本地路径会被拒绝并记 error 日志，文本部分照常发送（回调则跳过该媒体）。远程
+`http(s)` URL 不受影响。
+
+## 回调接口
+
+- `callbackAuthToken` **必填**：缺省时回调服务器拒绝启动（未鉴权的回调接口可被网络对端伪造回复）。
+- `callbackHost` 默认 `127.0.0.1`，只监听本机。只有外部服务从另一台主机回调时才设为 `0.0.0.0`。
 
 ## 不包含的上游 3.0 能力
 
@@ -60,7 +81,7 @@ const senderAllowed = !ownerId || senderId === ownerId;
 
 ```bash
 npm run typecheck
-npx vitest run          # 57 个文件 / 814 个上游测试 + 8 个 fork 测试
+npx vitest run
 npm run build
 ```
 

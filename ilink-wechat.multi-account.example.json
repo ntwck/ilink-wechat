@@ -18,6 +18,7 @@
     "authToken": "default-secret",
     "mode": "async",
     "callbackPort": 8765,
+    "callbackHost": "127.0.0.1",
     "callbackPath": "/callback",
     "callbackAuthToken": "callback-secret",
     "timeoutMs": 30000

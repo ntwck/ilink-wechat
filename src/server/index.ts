@@ -313,11 +313,17 @@ async function runStart(): Promise<void> {
   const asyncProvider = selectAsyncProvider(resolvedAccounts);
 
   if (asyncProvider) {
-    callbackHandle = startCallbackServer({
-      port: asyncProvider.callbackPort,
-      path: asyncProvider.callbackPath,
-      authToken: asyncProvider.callbackAuthToken,
-    });
+    try {
+      callbackHandle = startCallbackServer({
+        port: asyncProvider.callbackPort,
+        host: asyncProvider.callbackHost,
+        path: asyncProvider.callbackPath,
+        authToken: asyncProvider.callbackAuthToken,
+      });
+    } catch (err) {
+      printError(String(err));
+      process.exit(1);
+    }
   }
 
   print(`\nPress Ctrl+C to stop.\n`);
@@ -450,6 +456,7 @@ Config file — single account (async callback mode):
       "authToken": "optional-secret",
       "mode": "async",
       "callbackPort": 8765,
+      "callbackHost": "127.0.0.1",
       "callbackPath": "/callback",
       "callbackAuthToken": "callback-secret"
     }
@@ -469,7 +476,8 @@ Config file — multiple accounts:
       "endpoint": "http://localhost:8080/chat",
       "mode": "async",
       "callbackPort": 8765,
-      "callbackPath": "/callback"
+      "callbackPath": "/callback",
+      "callbackAuthToken": "callback-secret"
     }
   }
 
@@ -479,7 +487,10 @@ Config file — multiple accounts:
   - Async callback server is shared across all accounts
 
   In async mode the bot POSTs the message to your server and returns immediately.
-  Your server calls back to http://<bot-host>:<callbackPort><callbackPath> with:
+  callbackAuthToken is required; the server refuses to start without it.
+  callbackHost defaults to 127.0.0.1 (loopback only). Set it to 0.0.0.0 only when
+  the external server calls back from another host.
+  Your server calls back to http://<callbackHost>:<callbackPort><callbackPath> with:
     POST /callback
     Authorization: <callbackAuthToken>
     { "requestId": "<id from original POST>", "text": "Reply text" }

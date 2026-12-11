@@ -18,7 +18,8 @@
     "fallbackMessage": "Ooops...",
     "mode": "async",
     "callbackPort": 8765,
+    "callbackHost": "127.0.0.1",
     "callbackPath": "/callback",
-    "callbackAuthToken": "请自行设置一个随机字符串，确保回调接口安全"
+    "callbackAuthToken": "必填：请自行设置一个随机字符串，缺省时会拒绝启动"
   }
 }
