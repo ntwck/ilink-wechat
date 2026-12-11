@@ -172,28 +172,86 @@ if (!deps?.channelRuntime) { ... skip ... return; }
 | 事项 | 现在做？ | 理由 |
 |---|---|---|
 | 跟 3.0 代码 | 否 | 稳定版仍是 2.4.10，3.0 还在改；合并要加 runtime stub，不急 |
-| 补 `confirmed_but_need_verifycode` 兼容 | **可以现在做** | 小改动、独立于 3.0 重构；用 `includes("need_verifycode")` 即可覆盖 |
+| 补 `confirmed_but_need_verifycode` 兼容 | **已在 3.0 分支完成** | 见下节；`main` 仍需这一改动 |
 | `promptBindOwner` / `verifyPin` | 否 | 默认关闭，服务端也还没强制 |
 | 引用缓存 `mediaStorage` | 否 | 现有默认策略在独立模式下够用 |
 | 入站合并 / 落盘恢复 | 否 | 独立模式是同步转发，没有 OpenClaw 的会话概念 |
 
-唯一建议提前处理的是 PIN 状态匹配。代码位置 `src/auth/login-qr.ts`：
+### PIN 状态兼容（两棵树状态不同）
 
-```ts
-case "need_verifycode": { ... }
-```
-
-改为在 `switch` 之前统一判断：
+**`main`（2.4.10-fork.1）**：`src/auth/login-qr.ts` 的 `switch` 只精确匹配
+`case "need_verifycode"`，且没有 `default` 分支。服务端一旦下发
+`confirmed_but_need_verifycode`，它会落进空分支，表现为扫码后一直轮询到超时。
+修法是在 `switch` 之前统一判断：
 
 ```ts
 if (statusResponse.status.includes("need_verifycode")) { ...输入 PIN... }
 ```
 
-这样 `need_verifycode` 和 `confirmed_but_need_verifycode` 都能进入输入流程，不必等 3.0。
+**3.0 分支**：上游 3.0 已经用 `statusNeedsVerifyCode(status) => status.includes("need_verifycode")`
+实现，两棵树的 `login-qr.ts` 也已原样移植，所以**不需要再改代码**。轮询循环里的接线由
+`src/auth/login-qr.verifycode.test.ts` 覆盖：它驱动真实的
+`startWeixinLoginWithQr → waitForWeixinLogin`，断言 `confirmed_but_need_verifycode`
+会进入 PIN 输入流程、且下一次轮询带上 `verify_code`。把该函数改回精确匹配会让这个测试
+变红（已用突变验证）。
+
+- 上游 3.0（beta）的发布差异：见 `feature/standalone-3.0-beta` 分支上的
+  `docs/standalone-3.0.md`（该文件只存在于该分支，`main` 上没有）
+- 本仓库 3.0 移植分支：`feature/standalone-3.0-beta`（PR #9）
 
 ---
 
-## 四、参考资料
+## 四、切换检查清单（3.0 转正时执行）
+
+上游 `latest` 从 `2.4.10` 变为 `3.0.x` 之后再做切换。切换本身只是把 PR #9 合入，但生产
+环境有几处行为变化，必须逐项确认。
+
+### 切换触发条件
+
+满足任一即可切换，不必等所有条件：
+
+- 上游 `latest` 已是 3.0.x；
+- 微信服务端开始强制 PIN 或实名，2.4.10 登录失败；
+- 2.4.10 出现消息处理故障（3.0 修了重启丢消息、引用附件顺序等）；
+- 需要 3.0 分支上的安全边界（本地路径白名单、回调鉴权、发送者白名单）。
+
+如果**生产环境的回调端口暴露在不可信网络**，或 `provider` 不是完全可信的，那 2.4.10 存在
+可利用的缺陷（任意本地文件上传、未鉴权回调），应当提前切换，不必等正式版。
+
+### 行为变化与对应动作
+
+| 变化 | 动作 |
+|---|---|
+| **回调默认只绑 `127.0.0.1`**（原为所有网卡） | 确认傻妞后台的 `callback_url`。`localhost` / `127.0.0.1` 无需改动；若写的是具体 IP 或从其他主机回调，必须在 `provider` 里设 `callbackHost: "0.0.0.0"`，并确保防火墙放行 `callbackPort` |
+| **`callbackAuthToken` 变为必填** | 生产配置已有 token；切换前确认它不是样例里的占位串。缺省时进程直接拒绝启动（这是刻意的 fail-fast） |
+| **发送者白名单**：allowFrom 文件 → `userId` → 全拒 | 两个生产账号都有 `userId`，功能正常。若曾依赖「多个微信号共用一个 bot」，切换后非 owner 会被拒绝。切换后先验证一条消息能通 |
+| **本地 mediaUrl 白名单**：仅 `os.tmpdir()` 与 `<state>/media` | 生产图片走远程 URL，不受影响。若有 provider 返回插件目录外的本地路径，那些媒体会降级为纯文本并记 error |
+| **`quoted.inline` 语义** | 从「缓存还原也算 inline」改为「只有消息自带原文才是 inline」。下游若按 `inline` 分支处理引用，需要核对 |
+| **纯媒体消息的 `body`** | 由 `""` 变为 `[图片]` 之类的媒体标签。下游 provider 若判断空 body 表示纯媒体，需改用 `mediaPath` |
+
+### 切换步骤
+
+1. 把 PR #9 合入 `main`（分支基于 `upstream-3.0-beta-1`，与 `main` 无共同祖先，按 PR 的
+   base 合并后需要单独把 `main` 的历史接上）。
+2. 按 `VERSIONING.md` 把版本重置为 `3.0.0-fork.1`（fork 计数归 1），三处文件同步。
+3. 部署后在 `pagermaid` 用户下重启，确认启动日志出现：
+   - `quote cache: enabled`
+   - `standalone monitor started`
+   - `callback: http://127.0.0.1:8765/callback`
+4. 发一条真实微信消息，确认 provider 收到请求、回复送达；再发一条图片引用，确认
+   `quoted` 字段和媒体路径正常。
+5. 若第 3 步的回调地址不是 `127.0.0.1`，回到「行为变化」第一条检查 `callbackHost`。
+
+### 保守替代方案：只升登录
+
+如果只是担心 PIN / 实名登录失效，不必切整个 3.0。上游 3.0 的 `src/auth/login-qr.ts` 与
+`bot-spam-ticket.ts` 不依赖 `process-message.ts` / `prepare-inbound.ts`（已确认零引用），
+`accounts.ts` 的配置读取只依赖 `plugin-sdk/account-id`、`config-mutation`、`core` 三个静态
+可用的子路径。可以只回移登录部分到 `main`，保留 2.4.10 的消息主流程。
+
+---
+
+## 五、参考资料
 
 - 上游 3.0 发布说明（中文）：`docs/release-notes-bot-realname-auth_zh_CN.md`
   （https://github.com/Tencent/openclaw-weixin/blob/main/docs/release-notes-bot-realname-auth_zh_CN.md）
