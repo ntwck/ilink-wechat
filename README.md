@@ -6,6 +6,10 @@
 上游 3.0（beta）的差异、以及为什么不能直接合并进独立模式，见
 [docs/upstream-3.0-migration.md](./docs/upstream-3.0-migration.md)。
 
+> **版本说明。** 本文档描述的是 `main` 上的 `2.4.10-fork.1`。标记为「3.0 beta」的行为
+> （发送者白名单、媒体路径白名单、回调强制鉴权与 loopback 绑定）尚未进入 `main`，它们先在
+> 3.0 移植分支上落地，见该分支的 `docs/standalone-3.0.md`。
+
 ## 功能特性
 
 - 🔄 支持 REST (HTTP) 和 WebSocket 两种外部服务连接模式
@@ -143,6 +147,7 @@ node dist/src/server/index.js start   # 默认命令，等价于 npm run serve
     "endpoint": "http://localhost:8080/chat",
     "mode": "async",
     "callbackPort": 8765,
+    "callbackHost": "127.0.0.1",
     "callbackPath": "/callback",
     "callbackAuthToken": "callback-secret"
   }
@@ -152,6 +157,20 @@ node dist/src/server/index.js start   # 默认命令，等价于 npm run serve
 每个账号启动自己的长轮询 monitor；异步回调服务器由所有账号共享。只登录一个账号且未配置 `accountId` 时，服务器会自动选择该账号。
 
 完整示例见 `ilink-wechat.multi-account.example.json`。
+
+### 独立模式的发送者白名单
+
+> **3.0 beta 分支起生效。** `main`（2.4.10-fork.1）仍是上游的 `userId` 判定，`userId` 为空时放行所有人。
+
+独立模式会把放行的每条消息转发给外部服务，所以发送者必须通过白名单：
+
+1. 存在 `allowFrom` 文件（`<state>/credentials/openclaw-weixin-<accountId>-allowFrom.json`）时，
+   只放行文件里的用户 ID；
+2. 否则只放行扫码登录时的 `userId`；
+3. 两者都没有时**拒绝所有发送者**，启动日志打印一条 error 级告警。
+
+遇到第 3 种情况，运行 `npm run login` 补上 `userId`，或写一个 `allowFrom` 文件。网关模式的
+鉴权不受影响。
 
 ### 外部服务 Provider 配置
 
@@ -187,6 +206,10 @@ node dist/src/server/index.js start   # 默认命令，等价于 npm run serve
 > **`mode: "async"` 只在独立服务器模式下可用。** 回调 HTTP 服务器由 `src/server/` 启动；
 > 网关插件模式不会监听 `callbackPort`，在 `openclaw.json` 里写 `mode: "async"` 只会把
 > `requestId` 注册进内存然后永远等不到回调。网关模式请用同步模式或 OpenClaw 原生的 AI 管道。
+>
+> 独立服务器模式下 `callbackAuthToken` **必填**，缺省时进程拒绝启动；回调服务器默认只监听
+> `127.0.0.1`，外部服务从另一台主机回调时才需要设置 `callbackHost: "0.0.0.0"`（两项均为
+> 3.0 beta 分支起的行为）。
 
 ```json
 {
@@ -197,6 +220,7 @@ node dist/src/server/index.js start   # 默认命令，等价于 npm run serve
         "endpoint": "http://localhost:3000/api/chat",
         "mode": "async",
         "callbackPort": 8765,
+        "callbackHost": "127.0.0.1",
         "callbackPath": "/callback",
         "callbackAuthToken": "your-callback-secret"
       }
@@ -248,8 +272,9 @@ node dist/src/server/index.js start   # 默认命令，等价于 npm run serve
 | `requestFormat` | string | `"simple"` | 请求格式：`"simple"` / `"openai"` |
 | `mode` | string | `"sync"` | 模式：`"sync"` / `"async"` |
 | `callbackPort` | number | `8765` | 异步回调监听端口（仅独立服务器模式） |
+| `callbackHost` | string | `"127.0.0.1"` | 回调服务器绑定地址（3.0 beta 分支起生效）；只有外部服务从另一台主机回调时才设为 `"0.0.0.0"`。`main` 上固定绑所有网卡 |
 | `callbackPath` | string | `"/callback"` | 异步回调路径 |
-| `callbackAuthToken` | string | - | 回调认证 Token，请求头原样比对，不加 `Bearer` |
+| `callbackAuthToken` | string | - | 回调认证 Token，请求头原样比对，不加 `Bearer`；3.0 beta 分支起**必填**，缺省时拒绝启动 |
 
 ### WebSocket 模式专属参数
 
@@ -335,7 +360,7 @@ POST /api/chat
 **回调：**
 
 ```json
-POST http://localhost:8765/callback
+POST http://127.0.0.1:8765/callback
 Authorization: your-callback-secret
 
 {
@@ -396,7 +421,7 @@ WS 模式只支持纯文本回复：响应帧里的 `text` / `reply` / `content`
 | `messageId` | string | 被引用消息的服务端 ID，必定存在 |
 | `body` | string | 被引用的原文；引用的是媒体时是 `[图片]` / `[视频]` / `[文件]` / `[语音]` |
 | `quoteText` | string | 用户只选中了原文的一部分时，这里是选中片段 |
-| `inline` | boolean | `true` 表示引用内容由微信直接带在消息里，没有查本地缓存 |
+| `inline` | boolean | `true` 表示引用原文由微信直接带在这条消息里；`false` 表示原文是从本地引用缓存按 ID 还原的 |
 | `mediaPath` / `mediaType` / `mediaName` | string | 被引用的媒体还在磁盘上时给出的本地路径、MIME 和原文件名 |
 
 新版微信客户端常常只给一个 `svr_id`，不带原文。这种情况下插件会去本地 SQLite 引用缓存里
@@ -433,7 +458,7 @@ WS 模式只支持纯文本回复：响应帧里的 `text` / `reply` / `content`
 }
 ```
 
-本地路径与 `file://` 都支持：
+本地路径与 `file://` 都支持，但**只允许插件自己的媒体目录**：
 
 ```json
 { "text": "本地文件", "mediaUrl": "/path/to/file.pdf" }
@@ -442,6 +467,12 @@ WS 模式只支持纯文本回复：响应帧里的 `text` / `reply` / `content`
 ```json
 { "text": "file 协议", "mediaUrl": "file:///path/to/file.pdf" }
 ```
+
+> **本地路径白名单（3.0 beta 分支起生效）。** 外部服务传来的本地路径会被解析（含 symlink）
+> 后检查是否位于 `os.tmpdir()` 或 `<state>/media` 之内，越界的路径会被拒绝并记录 error
+> 日志，文本部分照常发送。这是为了防止被诱导读取任意本地文件（账号凭证、SSH 私钥等）并
+> 上传到微信。远程 `http(s)` URL 不受此限制。生产环境的商品图走的是远程 URL，不受影响。
+> `main`（2.4.10-fork.1）不做这个检查。
 
 要一次发多张图，用 REST 异步模式的回调，`mediaUrls` 是数组：
 
@@ -568,8 +599,15 @@ ilink-wechat/
 { "ok": false, "error": "unauthorized" }
 ```
 
-配置了 `callbackAuthToken` 时，请求必须带 `Authorization: <callbackAuthToken>`（**不加**
-`Bearer` 前缀）。
+回调服务器**始终校验** `callbackAuthToken`，请求必须带
+`Authorization: <callbackAuthToken>`（**不加** `Bearer` 前缀）。3.0 beta 分支起没有配置这个
+Token 时进程根本不会启动回调服务器 —— 换掉样例配置里的占位串再启动。
+
+### 回调连不上 / 连接被拒
+
+3.0 beta 分支起回调服务器默认只监听 `127.0.0.1`（`main` 上绑所有网卡）。如果外部服务运行在
+另一台主机上，它连不上回调地址；此时需要显式设置 `callbackHost: "0.0.0.0"`（或具体的网卡
+地址），并确保防火墙放行 `callbackPort`。
 
 ### 外部服务 401
 
