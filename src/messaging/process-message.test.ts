@@ -400,6 +400,47 @@ describe("durable execution admission", () => {
     ).rejects.toThrow("admission failed");
     expect(f.runtime.reply.dispatchReplyFromConfig).not.toHaveBeenCalled();
   });
+
+  it("admits the provider path before it hands the message to the external provider", async () => {
+    const f = fixture();
+    let admitted = false;
+    let admittedWhenDispatched: boolean | undefined;
+    const provider = {
+      type: "rest",
+      generateReply: async () => {
+        admittedWhenDispatched = admitted;
+        return { text: "hi" };
+      },
+    };
+
+    await processOneMessage(f.msg, {
+      ...f.deps,
+      replyProvider: provider as never,
+      beforeExecute: () => {
+        admitted = true;
+      },
+    });
+
+    expect(admitted).toBe(true);
+    expect(admittedWhenDispatched).toBe(true);
+    expect(f.runtime.reply.dispatchReplyFromConfig).not.toHaveBeenCalled();
+  });
+
+  it("stops a provider message when the admission record cannot be saved", async () => {
+    const f = fixture();
+    const provider = { type: "rest", generateReply: vi.fn(async () => ({ text: "hi" })) };
+
+    await expect(
+      processOneMessage(f.msg, {
+        ...f.deps,
+        replyProvider: provider as never,
+        beforeExecute: () => {
+          throw new Error("admission failed");
+        },
+      }),
+    ).rejects.toThrow("admission failed");
+    expect(provider.generateReply).not.toHaveBeenCalled();
+  });
 });
 
 it("does not send a debug summary after the channel is cancelled", async () => {
@@ -488,4 +529,39 @@ it("treats channel cancellation as recoverable rather than another failed source
   expect(failed).toEqual(["broken"]);
   expect(f.runtime.reply.dispatchReplyFromConfig).not.toHaveBeenCalled();
   expect(state.notice).not.toHaveBeenCalled();
+});
+
+describe("standalone allowlist", () => {
+  it("refuses a provider message when standaloneAllow rejects the sender", async () => {
+    const f = fixture();
+    const provider = { type: "rest", generateReply: vi.fn(async () => ({ text: "hi" })) };
+
+    await processOneMessage(f.msg, {
+      ...f.deps,
+      replyProvider: provider as never,
+      standaloneAllow: () => false,
+    });
+
+    expect(provider.generateReply).not.toHaveBeenCalled();
+    expect(f.runtime.reply.dispatchReplyFromConfig).not.toHaveBeenCalled();
+  });
+
+  it("forwards a provider message when standaloneAllow accepts the sender", async () => {
+    const f = fixture();
+    const provider = { type: "rest", generateReply: vi.fn(async () => ({ text: "hi" })) };
+
+    await processOneMessage(f.msg, {
+      ...f.deps,
+      replyProvider: provider as never,
+      standaloneAllow: (sender) => sender === "allowed",
+    });
+
+    expect(provider.generateReply).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores standaloneAllow on the gateway path", async () => {
+    const f = fixture();
+    await processOneMessage(f.msg, { ...f.deps, standaloneAllow: () => false });
+    expect(f.runtime.reply.dispatchReplyFromConfig).toHaveBeenCalledTimes(1);
+  });
 });

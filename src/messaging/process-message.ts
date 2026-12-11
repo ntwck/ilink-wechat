@@ -41,6 +41,7 @@ import {
 } from "./prepare-inbound.js";
 import type { PreparedInboundMessage } from "./prepare-inbound.js";
 import { handleSlashCommand } from "./slash-commands.js";
+import { dispatchToExternalProvider } from "./external-provider-dispatch.js";
 
 const MEDIA_OUTBOUND_TEMP_DIR = path.join(
   resolvePreferredOpenClawTmpDir(),
@@ -62,6 +63,18 @@ export type ProcessMessageDeps = {
   beforeExecute?: () => void;
   /** Settle one failed source without ending its healthy merged neighbors. */
   onPreparationFailure?: (message: WeixinMessage, error: unknown) => void;
+  /**
+   * Fork extension. When set, the prepared message goes to an external REST/WS
+   * provider instead of the OpenClaw agent pipeline, and the function returns
+   * before any gateway-only runtime call. Supplied by the standalone server.
+   */
+  replyProvider?: import("../providers/types.js").ReplyProvider;
+  /**
+   * Fork extension, standalone only. Returns false when the sender is not on the
+   * operator's allowlist (allowFrom file, else the scanned owner). Consulted only
+   * when `replyProvider` is set, so the gateway path is unaffected.
+   */
+  standaloneAllow?: (senderId: string) => boolean;
   log: (msg: string) => void;
   errLog: (m: string) => void;
 };
@@ -109,6 +122,17 @@ export async function processOneMessage(
     config: deps.config,
     commands: deps.channelRuntime.commands,
   });
+
+  // Standalone turns into an external provider must also pass the operator's
+  // allowlist. Upstream auth above admits everyone when no owner is stored, which
+  // is not acceptable when each admitted message is forwarded to the operator's
+  // own backend. Gateway mode keeps upstream behaviour unchanged.
+  if (senderAllowed && deps.replyProvider && deps.standaloneAllow && !deps.standaloneAllow(senderId)) {
+    logger.warn(
+      `authorization: dropping standalone message from=${senderId} outcome=not-in-allowlist account=${deps.accountId}`,
+    );
+    return;
+  }
 
   if (!senderAllowed) {
     logger.info(`authorization: dropping message from=${senderId} outcome=unauthorized`);
@@ -259,6 +283,54 @@ export async function processOneMessage(
         );
       }
     }
+
+    // ── Fork seam (standalone server only) ───────────────────────────────────
+    // An external reply provider replaces the entire OpenClaw agent pipeline.
+    // Upstream continues into routing/session/reply below, none of which exist
+    // without a gateway, so return here and never touch them.
+    if (deps.replyProvider) {
+      // Mirror the gateway path's admission point (just before dispatch), so the
+      // journal marks this source processing before the provider POST. Without
+      // it an abort or crash mid-reply leaves the record pending and replays it.
+      deps.beforeExecute?.();
+      await dispatchToExternalProvider(full, ctx, {
+        accountId: deps.accountId,
+        baseUrl: deps.baseUrl,
+        cdnBaseUrl: deps.cdnBaseUrl,
+        token: deps.token,
+        typingTicket: deps.typingTicket,
+        log: deps.log,
+        errLog: deps.errLog,
+        replyProvider: deps.replyProvider,
+      });
+      if (debug && contextToken) {
+        const dispatchDoneAt = Date.now();
+        const eventTs = full.create_time_ms ?? 0;
+        debugTrace.push(
+          "── 耗时 ──",
+          `├ 平台→插件: ${eventTs > 0 ? `${receivedAt - eventTs}ms` : "N/A"}`,
+          `├ 媒体下载: ${mediaDownloadMs}ms`,
+          `├ 总耗时: ${eventTs > 0 ? `${dispatchDoneAt - eventTs}ms` : `${dispatchDoneAt - receivedAt}ms`}`,
+          `└ provider: ${deps.replyProvider.type}`,
+        );
+        try {
+          await sendMessageWeixin({
+            to: senderId,
+            text: `⏱ Debug 全链路\n${debugTrace.join("\n")}`,
+            opts: {
+              baseUrl: deps.baseUrl,
+              token: deps.token,
+              contextToken,
+              accountId: deps.accountId,
+            },
+          });
+        } catch (debugErr) {
+          logger.error(`debug-timing: send FAILED err=${String(debugErr)}`);
+        }
+      }
+      return;
+    }
+    // ── End fork seam ────────────────────────────────────────────────────────
 
     const route = deps.channelRuntime.routing.resolveAgentRoute({
       cfg: deps.config,

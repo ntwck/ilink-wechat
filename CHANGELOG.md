@@ -6,6 +6,39 @@ This project follows the [Keep a Changelog](https://keepachangelog.com/) format.
 
 ## [Unreleased]
 
+### Fork: standalone server mode on the 3.0 baseline
+
+Brings this repository's standalone server (REST/WS external reply providers, no
+OpenClaw gateway) onto upstream `3.0.0-beta-1`. Usage is unchanged: `npm run login`,
+`npm run serve`, same `ilink-wechat.json` format.
+
+- **Fork point moved.** 2.4.10 decided "standalone" by the absence of
+  `channelRuntime`; 3.0 requires it unconditionally. The standalone branch now
+  forks on `deps.replyProvider` right after inbound preparation, before the
+  gateway-only routing call. Everything upstream does first — multi-attachment
+  download in original order, merged-batch handling, per-source quote-cache
+  writes — is kept.
+- **`src/server/standalone-runtime.ts`** supplies the minimal channel runtime the
+  upstream pipeline actually touches (`commands`, `media`). Every other member is
+  a throwing proxy, so if upstream moves new work ahead of the fork point the
+  standalone build fails loudly instead of silently skipping it.
+- **`src/media/standalone-media-save.ts`** replaces `media.saveMediaBuffer` with a
+  temp-dir sink that returns the same `SavedMedia` shape.
+- **`src/messaging/external-provider-dispatch.ts`** holds the reply path: structured
+  `quoted` forwarding, one-message-per-media delivery, sync and async callback
+  modes, and the `message_sending` hook.
+- **`src/server/standalone-monitor.ts`** follows the upstream monitor: `InboundJournal`,
+  interruption handling, stale-token pause, and the same backoff ladder.
+- **Inbound auth follows upstream 3.0**: the sender must match the account's saved
+  `userId`. Accounts created before 3.0 may have no `userId`, in which case every
+  message is admitted — re-run login to record it. The allowFrom file reader is not
+  carried over, because upstream deleted it.
+- **Not included:** inbound batching and error notices (both need gateway
+  infrastructure), and the `quoteCache.mediaStorage` option (standalone has no
+  channel config section).
+- **Tests:** 57 files / 814 upstream tests pass unchanged, plus 8 fork tests covering
+  the runtime stub and the provider dispatch path.
+
 ## [3.0.0-beta-1] - 2026-11-20
 
 ### 修复

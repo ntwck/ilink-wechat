@@ -1,6 +1,6 @@
 {
   "name": "@tencent-weixin/openclaw-weixin",
-  "version": "3.0.0-beta-1",
+  "version": "3.0.0-beta.1-fork.1",
   "description": "OpenClaw Weixin channel",
   "license": "MIT",
   "author": "Tencent",
@@ -29,7 +29,12 @@
     "typecheck": "tsc --noEmit",
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
     "build": "npm run clean && tsc",
+    "login": "npm run build && node dist/src/server/index.js login",
+    "serve": "npm run build && node dist/src/server/index.js start",
     "prepublishOnly": "npm run typecheck && npm run build"
+  },
+  "bin": {
+    "ilink-wechat": "./dist/src/server/index.js"
   },
   "engines": {
     "node": ">=22.13.0"
