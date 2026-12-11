@@ -112,6 +112,64 @@ describe("dispatchToExternalProvider", () => {
     });
   });
 
+  it("marks a quote carried inline by the message as inline", async () => {
+    let seen: { quoted?: { inline?: boolean } } = {};
+    const inlineQuoted = {
+      ...(message as object),
+      item_list: [
+        {
+          type: 1,
+          text_item: { text: "hello" },
+          ref_msg: {
+            svr_id: "svr-7",
+            message_item: { type: 1, text_item: { text: "inline original" } },
+          },
+        },
+      ],
+    } as never;
+    const ctx = makeCtx({ ReplyToId: "svr-7", ReplyToBody: "inline original", ReplyToIsQuote: true });
+
+    await dispatchToExternalProvider(inlineQuoted, ctx, {
+      ...depsBase,
+      replyProvider: {
+        type: "rest",
+        generateReply: async (req: { quoted?: { inline?: boolean } }) => {
+          seen = req;
+          return { text: "ok" };
+        },
+      },
+    });
+
+    expect(seen.quoted?.inline).toBe(true);
+  });
+
+  it("marks a quote resolved from the cache (no inline body) as not inline", async () => {
+    let seen: { quoted?: { inline?: boolean } } = {};
+    const idOnlyQuoted = {
+      ...(message as object),
+      item_list: [{ type: 1, text_item: { text: "hello" }, ref_msg: { svr_id: "svr-9" } }],
+    } as never;
+    // ReplyToBody came from resolveStoredQuoteContext, not from the reference.
+    const ctx = makeCtx({
+      ReplyToId: "svr-9",
+      ReplyToBody: "cached original",
+      ReplyToIsQuote: true,
+    });
+
+    await dispatchToExternalProvider(idOnlyQuoted, ctx, {
+      ...depsBase,
+      replyProvider: {
+        type: "rest",
+        generateReply: async (req: { quoted?: { inline?: boolean } }) => {
+          seen = req;
+          return { text: "ok" };
+        },
+      },
+    });
+
+    expect(seen.quoted?.inline).toBe(false);
+  });
+
   it("does not send a reply when the hook cancels the outbound message", async () => {
     hookState.cancelled = true;
     try {

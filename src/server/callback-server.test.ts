@@ -46,6 +46,15 @@ describe("callback server", () => {
     vi.clearAllMocks();
   });
 
+  it("refuses to start without a callback auth token", () => {
+    expect(() => startCallbackServer({ port: 0, path: "/callback" })).toThrow(
+      /refusing to start without callbackAuthToken/,
+    );
+    expect(() => startCallbackServer({ port: 0, path: "/callback", authToken: "  " })).toThrow(
+      /refusing to start without callbackAuthToken/,
+    );
+  });
+
   it("sends every mediaUrls entry and captions only the first", async () => {
     const port = await getFreePort();
     const handle = startCallbackServer({ port, path: "/callback", authToken: "secret" });
@@ -148,6 +157,30 @@ describe("callback server", () => {
     expect(calls[0][0].filePath).toBe("/tmp/c.png");
   });
 
+  it("refuses a local path outside the allowed media roots", async () => {
+    const port = await getFreePort();
+    const handle = startCallbackServer({ port, path: "/callback", authToken: "secret" });
+    close = () => handle.close();
+    callbackRegistry.register("req-escape", {
+      to: "user@im.wechat",
+      baseUrl: "https://example.test",
+      token: "token",
+      contextToken: "ctx",
+      accountId: "account-1",
+      cdnBaseUrl: "https://cdn.example.test",
+    });
+
+    const response = await fetch(`http://127.0.0.1:${port}/callback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "secret" },
+      body: JSON.stringify({ requestId: "req-escape", mediaUrl: "file:///etc/passwd" }),
+    });
+
+    expect(response.status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(sendWeixinMediaFile).not.toHaveBeenCalled();
+  });
+
   it("captions the first media item actually sent", async () => {
     const port = await getFreePort();
     const handle = startCallbackServer({ port, path: "/callback", authToken: "secret" });
@@ -177,5 +210,24 @@ describe("callback server", () => {
     const calls = sendWeixinMediaFile.mock.calls as unknown as Array<[{ text: string; filePath: string }]>;
     expect(calls[0][0].filePath).toBe("/tmp/a.png");
     expect(calls[0][0].text).toBe("cap");
+  });
+});
+
+describe("callback server binding", () => {
+  it("binds 127.0.0.1 by default and only answers loopback", async () => {
+    const port = await getFreePort();
+    const handle = startCallbackServer({ port, path: "/callback", authToken: "secret" });
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/callback`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "secret" },
+        body: JSON.stringify({ requestId: "nope" }),
+      });
+      // Reached the server over loopback (a 400/404 reply proves it answered),
+      // rather than the connection being refused.
+      expect([400, 404]).toContain(response.status);
+    } finally {
+      await handle.close();
+    }
   });
 });

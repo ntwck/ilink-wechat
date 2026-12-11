@@ -34,6 +34,7 @@ import { sendMessageWeixin } from "../messaging/send.js";
 import { sendWeixinMediaFile } from "../messaging/send-media.js";
 import { downloadRemoteImageToTemp } from "../cdn/upload.js";
 import { logger } from "../util/logger.js";
+import { resolveAllowedLocalMediaPath } from "../media/media-path-guard.js";
 
 const MEDIA_OUTBOUND_TEMP_DIR = path.join(resolvePreferredOpenClawTmpDir(), "weixin/media/outbound-temp");
 
@@ -41,20 +42,18 @@ function isLocalFilePath(mediaUrl: string): boolean {
   return !mediaUrl.includes("://") || mediaUrl.startsWith("file://");
 }
 
-function resolveMediaFilePath(mediaUrl: string): string {
-  if (mediaUrl.startsWith("file://")) return new URL(mediaUrl).pathname;
-  if (!path.isAbsolute(mediaUrl)) return path.resolve(mediaUrl);
-  return mediaUrl;
-}
 
 export type CallbackServerConfig = {
   /** Port to listen on (default: 8765). */
   port?: number;
+  /** Interface to bind (default: 127.0.0.1). Set "0.0.0.0" to accept remote callbacks. */
+  host?: string;
   /** URL path to accept callbacks on (default: "/callback"). */
   path?: string;
   /**
    * When set, every request must include "Authorization: <callbackAuthToken>" header.
-   * Requests without this header receive 401.
+   * Requests without this header receive 401. Required in async mode: startup
+   * throws when it is missing (the endpoint can forge replies if unauthenticated).
    */
   authToken?: string;
 };
@@ -64,6 +63,7 @@ export type CallbackServerHandle = {
 };
 
 const DEFAULT_PORT = 8765;
+const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_PATH = "/callback";
 
 /**
@@ -71,8 +71,17 @@ const DEFAULT_PATH = "/callback";
  */
 export function startCallbackServer(cfg: CallbackServerConfig = {}): CallbackServerHandle {
   const port = cfg.port ?? DEFAULT_PORT;
+  const host = cfg.host?.trim() || DEFAULT_HOST;
   const cbPath = cfg.path ?? DEFAULT_PATH;
   const authToken = cfg.authToken?.trim() || undefined;
+
+  if (!authToken) {
+    throw new Error(
+      "[callback-server] refusing to start without callbackAuthToken: an unauthenticated " +
+        "callback endpoint lets any network peer forge replies and deliver local files. " +
+        "Set provider.callbackAuthToken.",
+    );
+  }
 
   callbackRegistry.startCleanup();
 
@@ -97,7 +106,9 @@ export function startCallbackServer(cfg: CallbackServerConfig = {}): CallbackSer
     }
 
     // Auth check.
-    if (authToken) {
+    // authToken is guaranteed non-empty (startup refuses without it), so auth is
+    // always enforced here — never skip the check.
+    {
       const incoming = req.headers["authorization"]?.trim() ?? "";
       if (incoming !== authToken) {
         respond(401, { ok: false, error: "unauthorized" });
@@ -166,7 +177,16 @@ export function startCallbackServer(cfg: CallbackServerConfig = {}): CallbackSer
 
               let filePath: string;
               if (isLocalFilePath(url)) {
-                filePath = resolveMediaFilePath(url);
+                const local = resolveAllowedLocalMediaPath(url);
+                if ("rejected" in local) {
+                  // Arbitrary local paths are an exfiltration risk; only the
+                  // plugin's own media roots may be read and uploaded.
+                  logger.error(
+                    `[callback-server] refusing local media outside allowed roots: ${local.rejected} requestId=${requestId}`,
+                  );
+                  continue;
+                }
+                filePath = local.path;
                 logger.debug(`[callback-server] local media file=${filePath}`);
               } else if (url.startsWith("http://") || url.startsWith("https://")) {
                 logger.debug(`[callback-server] downloading remote media=${url.slice(0, 80)}`);
@@ -208,11 +228,14 @@ export function startCallbackServer(cfg: CallbackServerConfig = {}): CallbackSer
     });
   });
 
-  server.listen(port, () => {
-    logger.info(`[callback-server] listening on port ${port} path=${cbPath}`);
-    process.stdout.write(
-      `   callback: http://0.0.0.0:${port}${cbPath}\n`,
-    );
+  server.on("error", (err) => {
+    logger.error(`[callback-server] listen or runtime error: ${String(err)}`);
+    process.stderr.write(`\n❌ callback server error on ${host}:${port}: ${String(err)}\n`);
+  });
+
+  server.listen(port, host, () => {
+    logger.info(`[callback-server] listening on ${host}:${port} path=${cbPath}`);
+    process.stdout.write(`   callback: http://${host}:${port}${cbPath}\n`);
   });
 
   return {

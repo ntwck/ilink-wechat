@@ -18,10 +18,12 @@ import { sendTyping } from "../api/api.js";
 import type { WeixinMessage } from "../api/types.js";
 import { TypingStatus } from "../api/types.js";
 import { downloadRemoteImageToTemp } from "../cdn/upload.js";
+import { resolveAllowedLocalMediaPath } from "../media/media-path-guard.js";
 import { logger } from "../util/logger.js";
 import { generateId } from "../util/random.js";
 
 import type { WeixinMsgContext } from "./inbound.js";
+import { inlineQuoteBody } from "./inbound.js";
 import { applyWeixinMessageSendingHook, emitWeixinMessageSent } from "./outbound-hooks.js";
 import { StreamingMarkdownFilter } from "./markdown-filter.js";
 import { sendWeixinMediaFile } from "./send-media.js";
@@ -45,8 +47,19 @@ export type ExternalDispatchDeps = {
   replyProvider: import("../providers/types.js").ReplyProvider;
 };
 
-/** Normalise whatever shape the inbound context carries into the provider's `quoted` field. */
-function buildQuotedMessage(ctx: WeixinMsgContext): QuotedMessage | undefined {
+/**
+ * Normalise whatever shape the inbound context carries into the provider's
+ * `quoted` field.
+ *
+ * `inline` means the message itself carried the quoted content, rather than the
+ * plugin resolving it from the quote cache by ID. `inlineQuoteBody` is exactly
+ * the test for that: it reads the reference embedded in this message and returns
+ * undefined when there is nothing inline (so the body came from the cache).
+ */
+function buildQuotedMessage(
+  full: WeixinMessage,
+  ctx: WeixinMsgContext,
+): QuotedMessage | undefined {
   const messageId = ctx.ReplyToId?.trim();
   if (!messageId) return undefined;
 
@@ -56,12 +69,13 @@ function buildQuotedMessage(ctx: WeixinMsgContext): QuotedMessage | undefined {
   const quotedMedia =
     ctx.media?.find((item) => item.messageId === messageId && item.path) ??
     (ctx.MediaPath ? { path: ctx.MediaPath, contentType: ctx.MediaType } : undefined);
+  const inline = Boolean(findInlineQuoteBody(full));
 
   return {
     messageId,
     ...(body ? { body } : {}),
     ...(ctx.ReplyToQuoteText?.trim() ? { quoteText: ctx.ReplyToQuoteText.trim() } : {}),
-    inline: !ctx.ReplyToQuoteText && !quotedMedia,
+    inline,
     ...(quotedMedia?.path ? { mediaPath: quotedMedia.path } : {}),
     ...(quotedMedia?.contentType ? { mediaType: quotedMedia.contentType } : {}),
     ...(quotedMedia && "fileName" in quotedMedia && quotedMedia.fileName
@@ -70,11 +84,17 @@ function buildQuotedMessage(ctx: WeixinMsgContext): QuotedMessage | undefined {
   };
 }
 
+/** The quoted body carried inline by this message, or undefined for an ID-only quote. */
+function findInlineQuoteBody(full: WeixinMessage): string | undefined {
+  const item = full.item_list?.find((i) => i.ref_msg);
+  return item ? inlineQuoteBody(item) : undefined;
+}
+
 /** Everything the provider needs to know about this turn, derived from the prepared context. */
 function buildRequest(full: WeixinMessage, ctx: WeixinMsgContext, deps: ExternalDispatchDeps) {
   const mediaPaths = ctx.MediaPaths ?? (ctx.MediaPath ? [ctx.MediaPath] : []);
   const mediaTypes = ctx.MediaTypes ?? (ctx.MediaPath ? [ctx.MediaType] : []);
-  const quoted = buildQuotedMessage(ctx);
+  const quoted = buildQuotedMessage(full, ctx);
 
   return {
     from: full.from_user_id ?? "",
@@ -85,20 +105,6 @@ function buildRequest(full: WeixinMessage, ctx: WeixinMsgContext, deps: External
     accountId: deps.accountId,
     ...(quoted ? { quoted } : {}),
   };
-}
-
-function resolveLocalFilePath(mediaUrl: string): string | undefined {
-  if (mediaUrl.startsWith("file://")) {
-    try {
-      return new URL(mediaUrl).pathname;
-    } catch {
-      return undefined;
-    }
-  }
-  if (!mediaUrl.includes("://")) {
-    return path.isAbsolute(mediaUrl) ? mediaUrl : path.resolve(mediaUrl);
-  }
-  return undefined;
 }
 
 /**
@@ -153,28 +159,40 @@ async function deliverReply(
     return;
   }
 
-  const localPath = resolveLocalFilePath(replyMediaUrl);
-  if (localPath) {
-    await sendWeixinMediaFile({
-      filePath: localPath,
-      to: ctx.To,
-      text,
-      opts: sendOpts,
-      cdnBaseUrl: deps.cdnBaseUrl,
-    });
-  } else if (/^https?:\/\//.test(replyMediaUrl)) {
-    logger.debug(`[external-provider] downloading remote mediaUrl=${replyMediaUrl.slice(0, 80)}`);
-    const filePath = await downloadRemoteImageToTemp(replyMediaUrl, MEDIA_OUTBOUND_TEMP_DIR);
-    await sendWeixinMediaFile({
-      filePath,
-      to: ctx.To,
-      text,
-      opts: sendOpts,
-      cdnBaseUrl: deps.cdnBaseUrl,
-    });
+  const local = resolveAllowedLocalMediaPath(replyMediaUrl);
+  if ("rejected" in local) {
+    if (replyMediaUrl.includes("://") && !replyMediaUrl.startsWith("file://")) {
+      if (/^https?:\/\//.test(replyMediaUrl)) {
+        logger.debug(`[external-provider] downloading remote mediaUrl=${replyMediaUrl.slice(0, 80)}`);
+        const filePath = await downloadRemoteImageToTemp(replyMediaUrl, MEDIA_OUTBOUND_TEMP_DIR);
+        await sendWeixinMediaFile({
+          filePath,
+          to: ctx.To,
+          text,
+          opts: sendOpts,
+          cdnBaseUrl: deps.cdnBaseUrl,
+        });
+      } else {
+        logger.warn(`[external-provider] unrecognised mediaUrl scheme, sending text only`);
+        await sendMessageWeixin({ to: ctx.To, text, opts: sendOpts });
+      }
+    } else {
+      // A local path the provider named but that sits outside the plugin's media
+      // roots is an exfiltration attempt (or a bug). Refuse the media and tell the
+      // user the text still arrived, rather than reading an arbitrary file.
+      logger.error(
+        `[external-provider] refusing local media outside allowed roots: ${local.rejected} to=${ctx.To}`,
+      );
+      await sendMessageWeixin({ to: ctx.To, text, opts: sendOpts });
+    }
   } else {
-    logger.warn(`[external-provider] unrecognised mediaUrl scheme, sending text only`);
-    await sendMessageWeixin({ to: ctx.To, text, opts: sendOpts });
+    await sendWeixinMediaFile({
+      filePath: local.path,
+      to: ctx.To,
+      text,
+      opts: sendOpts,
+      cdnBaseUrl: deps.cdnBaseUrl,
+    });
   }
 
   emitWeixinMessageSent({ to: ctx.To, content: text, success: true, accountId: deps.accountId, runId });
