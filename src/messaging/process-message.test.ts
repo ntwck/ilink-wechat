@@ -400,6 +400,47 @@ describe("durable execution admission", () => {
     ).rejects.toThrow("admission failed");
     expect(f.runtime.reply.dispatchReplyFromConfig).not.toHaveBeenCalled();
   });
+
+  it("admits the provider path before it hands the message to the external provider", async () => {
+    const f = fixture();
+    let admitted = false;
+    let admittedWhenDispatched: boolean | undefined;
+    const provider = {
+      type: "rest",
+      generateReply: async () => {
+        admittedWhenDispatched = admitted;
+        return { text: "hi" };
+      },
+    };
+
+    await processOneMessage(f.msg, {
+      ...f.deps,
+      replyProvider: provider as never,
+      beforeExecute: () => {
+        admitted = true;
+      },
+    });
+
+    expect(admitted).toBe(true);
+    expect(admittedWhenDispatched).toBe(true);
+    expect(f.runtime.reply.dispatchReplyFromConfig).not.toHaveBeenCalled();
+  });
+
+  it("stops a provider message when the admission record cannot be saved", async () => {
+    const f = fixture();
+    const provider = { type: "rest", generateReply: vi.fn(async () => ({ text: "hi" })) };
+
+    await expect(
+      processOneMessage(f.msg, {
+        ...f.deps,
+        replyProvider: provider as never,
+        beforeExecute: () => {
+          throw new Error("admission failed");
+        },
+      }),
+    ).rejects.toThrow("admission failed");
+    expect(provider.generateReply).not.toHaveBeenCalled();
+  });
 });
 
 it("does not send a debug summary after the channel is cancelled", async () => {

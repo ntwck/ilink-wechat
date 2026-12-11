@@ -272,6 +272,10 @@ export async function processOneMessage(
     // Upstream continues into routing/session/reply below, none of which exist
     // without a gateway, so return here and never touch them.
     if (deps.replyProvider) {
+      // Mirror the gateway path's admission point (just before dispatch), so the
+      // journal marks this source processing before the provider POST. Without
+      // it an abort or crash mid-reply leaves the record pending and replays it.
+      deps.beforeExecute?.();
       await dispatchToExternalProvider(full, ctx, {
         accountId: deps.accountId,
         baseUrl: deps.baseUrl,
