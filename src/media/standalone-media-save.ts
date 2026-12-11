@@ -56,12 +56,13 @@ export async function standaloneMediaSave(
     .filter((part) => part && part !== "." && part !== "..")
     .join(path.sep);
   const dir = path.join(os.tmpdir(), "ilink-wechat", "media", safeSubdir);
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 
   const id = randomBytes(16).toString("hex");
   const ext = extensionFor(contentType, originalFilename);
   const filePath = path.join(dir, `${id}.${ext}`);
-  await fs.promises.writeFile(filePath, buffer);
+  // Decrypted media is private: owner-only, matching the gateway quote-store sink.
+  await fs.promises.writeFile(filePath, buffer, { mode: 0o600 });
 
   logger.debug(`standaloneMediaSave: saved ${buffer.length}B to ${filePath}`);
   return {
