@@ -69,6 +69,12 @@ export type ProcessMessageDeps = {
    * before any gateway-only runtime call. Supplied by the standalone server.
    */
   replyProvider?: import("../providers/types.js").ReplyProvider;
+  /**
+   * Fork extension, standalone only. Returns false when the sender is not on the
+   * operator's allowlist (allowFrom file, else the scanned owner). Consulted only
+   * when `replyProvider` is set, so the gateway path is unaffected.
+   */
+  standaloneAllow?: (senderId: string) => boolean;
   log: (msg: string) => void;
   errLog: (m: string) => void;
 };
@@ -116,6 +122,17 @@ export async function processOneMessage(
     config: deps.config,
     commands: deps.channelRuntime.commands,
   });
+
+  // Standalone turns into an external provider must also pass the operator's
+  // allowlist. Upstream auth above admits everyone when no owner is stored, which
+  // is not acceptable when each admitted message is forwarded to the operator's
+  // own backend. Gateway mode keeps upstream behaviour unchanged.
+  if (senderAllowed && deps.replyProvider && deps.standaloneAllow && !deps.standaloneAllow(senderId)) {
+    logger.warn(
+      `authorization: dropping standalone message from=${senderId} outcome=not-in-allowlist account=${deps.accountId}`,
+    );
+    return;
+  }
 
   if (!senderAllowed) {
     logger.info(`authorization: dropping message from=${senderId} outcome=unauthorized`);

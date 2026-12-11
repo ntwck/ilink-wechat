@@ -23,12 +23,14 @@ import type { WeixinMessage } from "../api/types.js";
 import { processOneMessage } from "../messaging/process-message.js";
 import type { ReplyProvider } from "../providers/types.js";
 import { getSyncBufFilePath } from "../storage/sync-buf.js";
+import { loadWeixinAccount } from "../auth/accounts.js";
 import { InboundJournal, InboundJournalError } from "../storage/inbound-journal.js";
 import { getInboundSources } from "../messaging/inbound-sources.js";
 import { logger } from "../util/logger.js";
 import { redactBody } from "../util/redact.js";
 
 import { createStandaloneChannelRuntime } from "./standalone-runtime.js";
+import { readStandaloneAllowFrom, resolveSenderAllow } from "./standalone-allowlist.js";
 
 const DEFAULT_LONG_POLL_TIMEOUT_MS = 35_000;
 const MAX_CONSECUTIVE_FAILURES = 3;
@@ -129,6 +131,7 @@ export async function runStandaloneMonitor(opts: StandaloneMonitorOpts): Promise
         errLog,
         abortSignal,
         replyProvider,
+        standaloneAllow: standaloneAllowFor(accountId),
         onPreparationFailure: (source) => {
           try {
             journal.finish([source]);
@@ -294,6 +297,25 @@ export async function runStandaloneMonitor(opts: StandaloneMonitorOpts): Promise
   if (fatalError) throw fatalError;
   aLog.info(`standalone monitor ended`);
   log(`[ilink-wechat] monitor stopped`);
+}
+
+/**
+ * Build the per-account allow check, and fail loudly at start when neither an
+ * allowFrom file nor a scanned owner exists — otherwise every sender would be
+ * silently refused (or, without this guard, silently admitted).
+ */
+function standaloneAllowFor(accountId: string): (senderId: string) => boolean {
+  const allowFrom = readStandaloneAllowFrom(accountId);
+  const ownerId = loadWeixinAccount(accountId)?.userId?.trim();
+  if (allowFrom.length === 0 && !ownerId) {
+    logger
+      .withAccount(accountId)
+      .error(
+        `standalone auth: no allowFrom file and no saved userId for account=${accountId}; ` +
+          `all senders will be refused. Re-run login, or write an allowFrom file.`,
+      );
+  }
+  return (senderId: string) => resolveSenderAllow({ senderId, ownerId, allowFrom }).allowed;
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
